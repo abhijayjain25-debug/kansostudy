@@ -1,0 +1,564 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Kanso — Quiet Focus &amp; Study Blocker for Windows</title>
+    <meta
+      name="description"
+      content="Calm, local-first study tracker and distraction blocker for Windows. YouTube Study Mode, real app blocking, ambient audio, daily quests, and workout XP — zero accounts required."
+    />
+    <link rel="icon" type="image/png" href="assets/logo.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=JetBrains+Mono:wght@500;600&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <canvas id="snow-canvas" aria-hidden="true"></canvas>
+
+    <div class="page-shell">
+      <!-- Floating Pill Navigation -->
+      <header class="nav-wrap">
+        <nav class="nav-pill" aria-label="Main navigation">
+          <a href="#top" class="brand">
+            <img src="assets/logo.png" alt="Kanso logo" />
+            <span>Kanso</span>
+          </a>
+
+          <div class="nav-links">
+            <a href="#features">Features</a>
+            <a href="#install">Install</a>
+            <a href="#tutorial">60s Guide</a>
+            <a href="#faq">FAQ</a>
+          </div>
+
+          <div class="nav-actions">
+            <button
+              id="snow-toggle"
+              class="icon-btn is-active"
+              type="button"
+              title="Toggle snowfall"
+              aria-label="Toggle snowfall"
+              aria-pressed="true"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="2" y1="12" x2="22" y2="12"></line>
+                <line x1="12" y1="2" x2="12" y2="22"></line>
+                <path d="m20 16-4-4 4-4"></path>
+                <path d="m4 8 4 4-4 4"></path>
+                <path d="m16 4-4 4-4-4"></path>
+                <path d="m8 20 4-4 4 4"></path>
+              </svg>
+            </button>
+            <a class="btn btn-primary btn-sm" href="downloads/Kanso_0.1.0_x64-setup.exe" download>
+              Download
+            </a>
+          </div>
+        </nav>
+      </header>
+
+      <main id="top">
+        <!-- Hero -->
+        <section class="hero container">
+          <div class="badge">
+            <span class="badge-dot"></span>
+            <span>Private Beta v0.1.0 · Windows 10/11 · Free</span>
+          </div>
+
+          <h1>Quiet the noise.<br />Level up your study.</h1>
+          <p class="hero-sub">
+            A calm, local-first study tracker and distraction blocker built for focused exam prep.
+            Block apps &amp; YouTube Shorts, allow only study channels, mix rain &amp; brown noise, and turn
+            every hour into XP.
+          </p>
+
+          <div class="hero-cta">
+            <a
+              class="btn btn-primary btn-lg"
+              href="downloads/Kanso_0.1.0_x64-setup.exe"
+              download
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+              </svg>
+              Download for Windows
+            </a>
+            <a class="btn btn-secondary btn-lg" href="#tutorial">
+              Read 60s Guide
+            </a>
+          </div>
+          <div class="hero-meta" id="installer-meta">
+            Kanso_0.1.0_x64-setup.exe · 4.5 MB · 64-bit · No account needed · 100% offline-ready
+          </div>
+
+          <!-- Interactive Focus Dial Preview -->
+          <div class="showcase-wrap">
+            <div class="showcase-glow" aria-hidden="true"></div>
+            <div class="app-frame">
+              <img class="app-frame-bg" src="assets/bg-tokyo-rain.jpg" alt="Rainy Tokyo night study window preview" />
+              <div class="app-frame-scrim"></div>
+
+              <div class="app-frame-ui">
+                <div class="app-topbar">
+                  <div class="mini-avatar">K</div>
+                  <div class="mini-nav">
+                    <span class="active">Focus</span>
+                    <span>Basecamp</span>
+                    <span>Training</span>
+                    <span>Schedules</span>
+                    <span>Stats</span>
+                  </div>
+                  <div class="xp-chip">1.5× EXP · LVL 4</div>
+                </div>
+
+                <div class="dial-stage">
+                  <div class="horizon-dial">
+                    <svg viewBox="0 0 240 240">
+                      <defs>
+                        <linearGradient id="iceGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                          <stop offset="0%" stop-color="#ccebff" />
+                          <stop offset="100%" stop-color="#75bfff" />
+                        </linearGradient>
+                      </defs>
+                      <circle class="dial-track" cx="120" cy="120" r="108"></circle>
+                      <circle class="dial-progress" id="dial-progress" cx="120" cy="120" r="108"></circle>
+                    </svg>
+                    <div class="dial-inner">
+                      <span class="dial-tag">Core Study</span>
+                      <div class="dial-time" id="dial-time">25:00</div>
+                      <span class="dial-pill">STRICT</span>
+                    </div>
+                  </div>
+
+                  <div class="dial-controls">
+                    <div class="seg-group" role="group" aria-label="Preview timer presets">
+                      <button class="seg-btn" type="button" data-preset="15">15 min</button>
+                      <button class="seg-btn active" type="button" data-preset="25">25 min</button>
+                      <button class="seg-btn" type="button" data-preset="45">45 min</button>
+                      <button class="seg-btn" type="button" data-preset="60">1 h</button>
+                    </div>
+                    <button class="btn btn-primary" id="dial-start" type="button">
+                      Try focus timer
+                    </button>
+                    <p class="demo-hint">
+                      Click any preset to preview Kanso’s Horizon dial — in the desktop app, you can also click the clock to set any custom duration (1–360 min).
+                    </p>
+                  </div>
+                </div>
+
+                <div class="app-bottombar">
+                  <div class="sticker-dock">
+                    <span class="sticker s-yt">YT</span>
+                    <span class="sticker s-ig">IG</span>
+                    <span class="sticker s-rd">R</span>
+                    <span class="dock-caption">11 apps &amp; sites guarded</span>
+                  </div>
+                  <div class="xp-chip">Ambient Audio · Rain + Brown Noise</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Features -->
+        <section id="features" class="section container">
+          <div class="section-head">
+            <div class="eyebrow">Built for Deep Study</div>
+            <h2>Everything you need. Nothing that distracts.</h2>
+            <p>
+              Designed to feel calm like a minimal study lamp — with real Windows-level blocking
+              and rewarding RPG progress under the hood.
+            </p>
+          </div>
+
+          <div class="feature-grid">
+            <article class="card">
+              <div class="feat-icon">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+                  <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+                  <rect x="14" y="14" width="7" height="7" rx="1"></rect>
+                  <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+                </svg>
+              </div>
+              <h3>Real PC App &amp; Site Blocking</h3>
+              <p>
+                Automatically discovers installed Windows apps with their real icons. Block distracting
+                apps, websites, or even entire browsers during a focus session.
+              </p>
+            </article>
+
+            <article class="card">
+              <div class="feat-icon">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M22.54 6.42a2.78 2.78 0 0 0-1.94-2C18.88 4 12 4 12 4s-6.88 0-8.6.46a2.78 2.78 0 0 0-1.94 2A29 29 0 0 0 1 11.75a29 29 0 0 0 .46 5.33A2.78 2.78 0 0 0 3.4 19c1.72.46 8.6.46 8.6.46s6.88 0 8.6-.46a2.78 2.78 0 0 0 1.94-2 29 29 0 0 0 .46-5.25 29 29 0 0 0-.46-5.33z"></path>
+                  <polygon points="9.75 15.02 15.5 11.75 9.75 8.48 9.75 15.02"></polygon>
+                </svg>
+              </div>
+              <h3>YouTube Study Mode</h3>
+              <p>
+                Three separate switches: kill <strong>Shorts</strong>, hide the <strong>homepage</strong>,
+                or enable <strong>Study Mode</strong> so only channels you search and allow can play.
+              </p>
+            </article>
+
+            <article class="card">
+              <div class="feat-icon">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M3 18v-6a9 9 0 0 1 18 0v6"></path>
+                  <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"></path>
+                </svg>
+              </div>
+              <h3>Ambient Audio &amp; Focus Scenes</h3>
+              <p>
+                Built-in Brown Noise, Window Rain, and Midnight Drone mixer — paired with animated
+                auroras, starry skies, snowfall, or your own custom wallpapers.
+              </p>
+            </article>
+
+            <article class="card">
+              <div class="feat-icon">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+                </svg>
+              </div>
+              <h3>Basecamp, Quests &amp; XP</h3>
+              <p>
+                Daily quests, weekly EXP boosts, 12 achievements, syllabus importer (<code>.txt/.md/.csv</code>),
+                and reward redemptions that make consistency feel genuinely rewarding.
+              </p>
+            </article>
+
+            <article class="card">
+              <div class="feat-icon">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="m6.5 6.5 11 11"></path>
+                  <path d="m21 21-1-1"></path>
+                  <path d="m3 3 1 1"></path>
+                  <path d="m18 22 4-4"></path>
+                  <path d="m2 6 4-4"></path>
+                  <path d="m3 10 7-7"></path>
+                  <path d="m14 21 7-7"></path>
+                </svg>
+              </div>
+              <h3>System Training Tracker</h3>
+              <p>
+                Log daily workouts alongside your study blocks with quick presets, streaks, and XP
+                rewards inspired by classic hunter-system minimalism.
+              </p>
+            </article>
+
+            <article class="card">
+              <div class="feat-icon">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                </svg>
+              </div>
+              <h3>100% Local-First &amp; Private</h3>
+              <p>
+                Zero sign-ups, zero tracking, zero ads. Everything saves safely on your PC in a single
+                local file, so Kanso works offline and loads instantaneously.
+              </p>
+            </article>
+          </div>
+        </section>
+
+        <!-- Install Walkthrough -->
+        <section id="install" class="section container">
+          <div class="section-head">
+            <div class="eyebrow">How to Install</div>
+            <h2>Up and running in 30 seconds</h2>
+            <p>
+              Because Kanso is a brand-new indie beta, Windows SmartScreen may ask you to confirm once.
+              Here’s exactly what you’ll see.
+            </p>
+          </div>
+
+          <div class="steps-grid">
+            <article class="card step-card">
+              <div class="step-num">1</div>
+              <h3>Download the installer</h3>
+              <p>
+                Grab <code>Kanso_0.1.0_x64-setup.exe</code> using the download button above. Works on
+                64-bit Windows 10 and Windows 11.
+              </p>
+              <a class="btn btn-secondary btn-sm" style="margin-top:auto;align-self:flex-start;" href="downloads/Kanso_0.1.0_x64-setup.exe" download>
+                Download .exe
+              </a>
+            </article>
+
+            <article class="card step-card">
+              <div class="step-num">2</div>
+              <h3>Bypass SmartScreen (first time)</h3>
+              <p>
+                If Windows shows a blue box saying <em>“Windows protected your PC”</em>, that just means
+                the beta isn’t code-signed yet. Click <strong>More info</strong>, then <strong>Run anyway</strong>.
+              </p>
+              <div class="smartscreen-mock" aria-label="Example Windows SmartScreen dialog">
+                <strong>Windows protected your PC</strong>
+                Microsoft Defender prevented an unrecognized app from starting.
+                <span class="smartscreen-link">More info</span>
+                <div class="smartscreen-btns">
+                  <span class="ss-btn highlight">Run anyway</span>
+                  <span class="ss-btn">Don’t run</span>
+                </div>
+              </div>
+            </article>
+
+            <article class="card step-card">
+              <div class="step-num">3</div>
+              <h3>Finish setup &amp; launch</h3>
+              <p>
+                Click through the quick installer, open <strong>Kanso</strong> from your Start Menu,
+                and you’re in. Your data stays completely on your PC — no login screen required.
+              </p>
+            </article>
+          </div>
+        </section>
+
+        <!-- Interactive 60s Tutorial -->
+        <section id="tutorial" class="section container">
+          <div class="section-head">
+            <div class="eyebrow">60-Second Tutorial</div>
+            <h2>How to get the most out of Kanso</h2>
+            <p>Click through the five quick tabs below before your first study session.</p>
+          </div>
+
+          <div class="tutorial-shell">
+            <div class="tutorial-tabs" role="tablist" aria-label="Kanso tutorial steps">
+              <button class="tut-tab active" type="button" role="tab">
+                <span class="tut-idx">01</span>
+                <span>
+                  <span class="tut-tab-title">Block Apps &amp; YouTube</span>
+                  <span class="tut-tab-sub">Choose what stays off-limits</span>
+                </span>
+              </button>
+              <button class="tut-tab" type="button" role="tab">
+                <span class="tut-idx">02</span>
+                <span>
+                  <span class="tut-tab-title">Timer, Sounds &amp; Vibe</span>
+                  <span class="tut-tab-sub">Customize your focus chamber</span>
+                </span>
+              </button>
+              <button class="tut-tab" type="button" role="tab">
+                <span class="tut-idx">03</span>
+                <span>
+                  <span class="tut-tab-title">Basecamp &amp; Quests</span>
+                  <span class="tut-tab-sub">Import syllabus &amp; earn XP</span>
+                </span>
+              </button>
+              <button class="tut-tab" type="button" role="tab">
+                <span class="tut-idx">04</span>
+                <span>
+                  <span class="tut-tab-title">Training &amp; Schedules</span>
+                  <span class="tut-tab-sub">Log workouts &amp; auto-start</span>
+                </span>
+              </button>
+              <button class="tut-tab" type="button" role="tab">
+                <span class="tut-idx">05</span>
+                <span>
+                  <span class="tut-tab-title">Where Data Lives</span>
+                  <span class="tut-tab-sub">100% local &amp; offline-safe</span>
+                </span>
+              </button>
+            </div>
+
+            <div class="card tutorial-panel">
+              <div>
+                <div class="tut-pane active">
+                  <h3>1. Pick your distractions &amp; YouTube Study Mode</h3>
+                  <p>
+                    Click the <strong>sticker dock / + button</strong> in the bottom-left corner of the
+                    Focus screen to open the blocklist popover.
+                  </p>
+                  <ul class="checklist">
+                    <li><span class="check-dot">✓</span><span>Toggle <strong>Block Shorts</strong>, <strong>Block homepage</strong>, or <strong>Study Mode</strong> on YouTube independently.</span></li>
+                    <li><span class="check-dot">✓</span><span>Inside <strong>YouTube Study Mode</strong>, just search any channel name directly — no URL pasting needed.</span></li>
+                    <li><span class="check-dot">✓</span><span>Scroll down to block any installed Windows app (with real icons) or hit <strong>Rescan</strong> if you just installed a new app.</span></li>
+                    <li><span class="check-dot">✓</span><span>Use <strong>Browser Study Mode</strong> to whitelist only specific study websites (docs, PDFs, mock portals).</span></li>
+                  </ul>
+                </div>
+
+                <div class="tut-pane">
+                  <h3>2. Set your timer, background &amp; ambient mix</h3>
+                  <p>
+                    Everything around the Horizon dial is built to match your mood — click anywhere
+                    outside a popup to close it cleanly.
+                  </p>
+                  <ul class="checklist">
+                    <li><span class="check-dot">✓</span><span>Switch between <strong>Timer</strong>, <strong>Stopwatch</strong>, and <strong>Pomodoro</strong> — or click the clock digits to enter any custom duration (<span class="tut-code">1–360 min</span>).</span></li>
+                    <li><span class="check-dot">✓</span><span>Open the <strong>headphones icon</strong> to mix Brown Noise, Window Rain, and Midnight Drone offline.</span></li>
+                    <li><span class="check-dot">✓</span><span>Open the <strong>image icon</strong> to switch between static scenes, animated auroras/rain/stars, or upload your own wallpaper.</span></li>
+                    <li><span class="check-dot">✓</span><span>Toggle the snowflake in the top bar for gentle Winter Arc snowfall, and optionally show today’s stats next to the timer.</span></li>
+                  </ul>
+                </div>
+
+                <div class="tut-pane">
+                  <h3>3. Turn study hours into RPG progression</h3>
+                  <p>
+                    Open the <strong>Basecamp</strong> tab to track goals, quests, achievements, and your
+                    study companion.
+                  </p>
+                  <ul class="checklist">
+                    <li><span class="check-dot">✓</span><span>Complete your <strong>Daily Quests</strong> and hit your <strong>Weekly Goal</strong> to unlock a <strong>1.5× EXP Boost</strong>.</span></li>
+                    <li><span class="check-dot">✓</span><span>Paste your exam syllabus or upload a <span class="tut-code">.txt</span>, <span class="tut-code">.md</span>, or <span class="tut-code">.csv</span> file to turn chapters into tracked subject goals.</span></li>
+                    <li><span class="check-dot">✓</span><span>Want custom anime or pixel art companions? Click <strong>Upload art</strong> on any companion slot in Basecamp.</span></li>
+                    <li><span class="check-dot">✓</span><span>Redeem earned Crystals on the Rewards shelf for guilt-free breaks.</span></li>
+                  </ul>
+                </div>
+
+                <div class="tut-pane">
+                  <h3>4. Stay consistent with Training &amp; Schedules</h3>
+                  <p>
+                    Kanso helps you build the whole routine — not just stare at a desk for 12 hours.
+                  </p>
+                  <ul class="checklist">
+                    <li><span class="check-dot">✓</span><span>Open <strong>Training</strong> to log pushups, running, gym, stretching, or custom workouts and earn bonus XP.</span></li>
+                    <li><span class="check-dot">✓</span><span>Open <strong>Schedules</strong> to set recurring focus windows that auto-start your shield on time (even overnight blocks).</span></li>
+                    <li><span class="check-dot">✓</span><span>Closing the window keeps Kanso tucked in your Windows system tray so focus tracking never drops.</span></li>
+                  </ul>
+                </div>
+
+                <div class="tut-pane">
+                  <h3>5. Your study data stays on your PC</h3>
+                  <p>
+                    No login, no cloud spying, no surprise downtime. Kanso writes everything safely
+                    using atomic local saves.
+                  </p>
+                  <ul class="checklist">
+                    <li><span class="check-dot">✓</span><span>All progress is stored in <span class="tut-code">%LOCALAPPDATA%\Kanso\data.json</span>.</span></li>
+                    <li><span class="check-dot">✓</span><span>Works 100% offline — internet is only used when you search new YouTube channels.</span></li>
+                    <li><span class="check-dot">✓</span><span>Switching PCs? Just copy that single <span class="tut-code">data.json</span> file (a 1-click Export/Import button is coming next).</span></li>
+                  </ul>
+                </div>
+              </div>
+
+              <div class="tut-footer">
+                <button class="btn btn-secondary btn-sm" id="tut-prev" type="button">← Previous</button>
+                <span class="hero-meta" id="tut-count">Step 1 of 5</span>
+                <button class="btn btn-primary btn-sm" id="tut-next" type="button">Next step →</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Winter Basecamp Visual Banner -->
+        <section class="section container">
+          <div class="winter-banner">
+            <img src="assets/winter-hero.jpg" alt="Pixel-art snowy cabin under aurora sky" />
+            <div class="winter-banner-scrim"></div>
+            <div class="winter-banner-content">
+              <div style="max-width:480px;">
+                <div class="eyebrow" style="margin-bottom:8px;">Winter Arc Energy</div>
+                <h2 style="margin-bottom:8px;">Built by a student, for locked-in seasons.</h2>
+                <p style="margin:0;color:var(--ink-secondary);line-height:1.55;">
+                  Every streak, session, and workout adds up. Share Kanso with your study group and
+                  let us know what to add next.
+                </p>
+              </div>
+              <div class="winter-stats">
+                <div class="stat-pill"><strong>100%</strong><span>Local &amp; private</span></div>
+                <div class="stat-pill"><strong>Zero</strong><span>Ads or logins</span></div>
+                <div class="stat-pill"><strong>Free</strong><span>Beta for friends</span></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- FAQ -->
+        <section id="faq" class="section container">
+          <div class="section-head">
+            <div class="eyebrow">FAQ</div>
+            <h2>Quick answers</h2>
+          </div>
+
+          <div class="faq-list">
+            <details class="faq-item" open>
+              <summary>Is Kanso safe? Why did Windows SmartScreen warn me?</summary>
+              <div class="faq-body">
+                Yes — Windows SmartScreen flags almost every new indie <code>.exe</code> until the developer
+                buys an expensive code-signing certificate or builds download reputation. Click
+                <strong>More info → Run anyway</strong> to install. The full source code is also available
+                in our GitHub repo if you want to inspect or build it yourself.
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary>Which browsers work with YouTube Study Mode &amp; website blocking?</summary>
+              <div class="faq-body">
+                Chrome, Edge, Brave, Firefox, Opera, and Vivaldi are supported on Windows via native
+                UI Automation URL detection. No browser extension installation required.
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary>Does it work on Mac, Linux, or Mobile?</summary>
+              <div class="faq-body">
+                Right now the beta is <strong>Windows 10/11 (64-bit)</strong> only because app blocking
+                and browser inspection use Win32 APIs. A mobile companion app and cloud sync are on the
+                roadmap once the desktop beta matures.
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary>Where is my progress saved?</summary>
+              <div class="faq-body">
+                Locally on your PC at <code>%LOCALAPPDATA%\Kanso\data.json</code>. Nothing is sent to
+                any server unless you actively search YouTube channels inside Study Mode.
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary>How do I update to a newer version?</summary>
+              <div class="faq-body">
+                Download the latest installer from this page and run it — your existing
+                <code>data.json</code> progress, XP, quests, and blocklists are automatically preserved.
+              </div>
+            </details>
+          </div>
+        </section>
+
+        <!-- Final CTA -->
+        <section class="section container">
+          <div class="cta-box">
+            <div class="eyebrow">Ready to lock in?</div>
+            <h2>Start your next study streak today.</h2>
+            <p class="hero-sub" style="margin-bottom:28px;">
+              Free beta download for Windows 10/11. No sign-up, no credit card, no noise.
+            </p>
+            <div class="hero-cta" style="margin-bottom:0;">
+              <a class="btn btn-primary btn-lg" href="downloads/Kanso_0.1.0_x64-setup.exe" download>
+                Download Kanso v0.1.0
+              </a>
+              <a
+                class="btn btn-secondary btn-lg"
+                href="https://github.com/abhijayjain25-debug/kansostudy"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                View on GitHub
+              </a>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <footer class="container">
+        <span>© 2026 Kanso · Calm focus for Windows</span>
+        <div style="display:flex;gap:20px;">
+          <a href="#install">Install Guide</a>
+          <a href="#tutorial">Tutorial</a>
+          <a href="https://github.com/abhijayjain25-debug/kansostudy" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </div>
+      </footer>
+    </div>
+
+    <script src="app.js"></script>
+  </body>
+</html>
