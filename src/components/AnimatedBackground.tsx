@@ -13,132 +13,154 @@ export const AnimatedBackground: React.FC<{ variant: string }> = ({ variant }) =
     }
     const canvas = ref.current;
     if (!canvas) return;
-    const ctx = canvas.getContext("2d");
+    const ctx = canvas.getContext("2d", { alpha: false });
     if (!ctx) return;
 
     let raf = 0;
-    let w = (canvas.width = window.innerWidth);
-    let h = (canvas.height = window.innerHeight);
+    let lastDraw = 0;
+    let running = !document.hidden && document.hasFocus();
+    // Render at 0.75x resolution for silky soft ambient visuals at ~45% fewer pixels!
+    const scale = 0.75;
+    let w = (canvas.width = Math.max(320, Math.floor(window.innerWidth * scale)));
+    let h = (canvas.height = Math.max(200, Math.floor(window.innerHeight * scale)));
+
+    let baseGrad = ctx.createLinearGradient(0, 0, 0, h);
+    const rebuildGrads = () => {
+      baseGrad = ctx.createLinearGradient(0, 0, 0, h);
+      if (variant === "anim_aurora") {
+        baseGrad.addColorStop(0, "#050B16");
+        baseGrad.addColorStop(1, "#080D15");
+      } else {
+        baseGrad.addColorStop(0, "#070C14");
+        baseGrad.addColorStop(1, "#0B1320");
+      }
+    };
+    rebuildGrads();
 
     const onResize = () => {
-      w = canvas.width = window.innerWidth;
-      h = canvas.height = window.innerHeight;
+      w = canvas.width = Math.max(320, Math.floor(window.innerWidth * scale));
+      h = canvas.height = Math.max(200, Math.floor(window.innerHeight * scale));
+      rebuildGrads();
     };
-    window.addEventListener("resize", onResize);
 
-    // Rain drops
-    const drops = Array.from({ length: 110 }, () => ({
+    const drops = Array.from({ length: 65 }, () => ({
       x: Math.random() * w,
       y: Math.random() * h,
-      len: 14 + Math.random() * 24,
-      speed: 8 + Math.random() * 8,
-      alpha: 0.08 + Math.random() * 0.24,
+      len: 12 + Math.random() * 18,
+      speed: 7 + Math.random() * 7,
+      alpha: 0.1 + Math.random() * 0.22,
     }));
 
-    // Twinkling stars
-    const stars = Array.from({ length: 120 }, () => ({
+    const stars = Array.from({ length: 75 }, () => ({
       x: Math.random() * w,
       y: Math.random() * h,
-      r: 0.6 + Math.random() * 1.8,
+      r: 0.7 + Math.random() * 1.4,
       phase: Math.random() * Math.PI * 2,
       speed: 0.4 + Math.random() * 1.2,
     }));
 
     const draw = (t: number) => {
-      ctx.clearRect(0, 0, w, h);
-
-      if (variant === "anim_aurora") {
-        // Deep midnight base
-        const base = ctx.createLinearGradient(0, 0, 0, h);
-        base.addColorStop(0, "#050B16");
-        base.addColorStop(1, "#080D15");
-        ctx.fillStyle = base;
-        ctx.fillRect(0, 0, w, h);
-
-        // Smooth flowing Northern Lights ribbons
-        const ribbons = [
-          { y: h * 0.28, amp: 52, freq: 0.0022, spd: 0.00035, color: "rgba(124,196,250,0.22)", blur: 90 },
-          { y: h * 0.36, amp: 68, freq: 0.0018, spd: -0.00028, color: "rgba(124,224,195,0.16)", blur: 110 },
-          { y: h * 0.44, amp: 45, freq: 0.0026, spd: 0.00042, color: "rgba(139,152,255,0.14)", blur: 100 },
-        ];
-        for (const rb of ribbons) {
-          ctx.beginPath();
-          ctx.moveTo(0, h);
-          for (let x = 0; x <= w; x += 28) {
-            const y =
-              rb.y +
-              Math.sin(x * rb.freq + t * rb.spd) * rb.amp +
-              Math.cos(x * rb.freq * 0.6 - t * rb.spd * 1.3) * (rb.amp * 0.5);
-            ctx.lineTo(x, y);
-          }
-          ctx.lineTo(w, 0);
-          ctx.lineTo(0, 0);
-          ctx.closePath();
-          const g = ctx.createLinearGradient(0, rb.y - rb.blur, 0, rb.y + rb.blur);
-          g.addColorStop(0, "transparent");
-          g.addColorStop(0.5, rb.color);
-          g.addColorStop(1, "transparent");
-          ctx.fillStyle = g;
-          ctx.fill();
-        }
-      } else if (variant === "anim_rain") {
-        // City bokeh glow behind rain streaks
-        const bg = ctx.createLinearGradient(0, 0, 0, h);
-        bg.addColorStop(0, "#070C14");
-        bg.addColorStop(1, "#0B1320");
-        ctx.fillStyle = bg;
-        ctx.fillRect(0, 0, w, h);
-
-        const glows = [
-          { x: w * 0.22, y: h * 0.72, r: 220, c: "rgba(124,196,250,0.09)" },
-          { x: w * 0.74, y: h * 0.68, r: 260, c: "rgba(155,168,255,0.08)" },
-          { x: w * 0.5, y: h * 0.85, r: 300, c: "rgba(124,224,195,0.06)" },
-        ];
-        for (const gl of glows) {
-          const rad = ctx.createRadialGradient(gl.x, gl.y, 10, gl.x, gl.y, gl.r);
-          rad.addColorStop(0, gl.c);
-          rad.addColorStop(1, "transparent");
-          ctx.fillStyle = rad;
-          ctx.fillRect(gl.x - gl.r, gl.y - gl.r, gl.r * 2, gl.r * 2);
-        }
-
-        ctx.strokeStyle = "#B8E1FF";
-        ctx.lineWidth = 1.1;
-        for (const d of drops) {
-          d.y += d.speed;
-          d.x -= d.speed * 0.12;
-          if (d.y > h + 30) {
-            d.y = -30;
-            d.x = Math.random() * (w + 120);
-          }
-          ctx.globalAlpha = d.alpha;
-          ctx.beginPath();
-          ctx.moveTo(d.x, d.y);
-          ctx.lineTo(d.x - d.len * 0.12, d.y + d.len);
-          ctx.stroke();
-        }
-        ctx.globalAlpha = 1;
-      } else if (variant === "anim_stars") {
-        ctx.fillStyle = "#06090F";
-        ctx.fillRect(0, 0, w, h);
-        for (const s of stars) {
-          const tw = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(t * 0.0015 * s.speed + s.phase));
-          ctx.globalAlpha = tw;
-          ctx.fillStyle = s.r > 1.6 ? "#BAE6FF" : "#FFFFFF";
-          ctx.beginPath();
-          ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        ctx.globalAlpha = 1;
+      if (!running) {
+        raf = 0;
+        return;
       }
+      // Cap at ~24 FPS — calm ambient backgrounds never need 60fps
+      if (t - lastDraw >= 40) {
+        lastDraw = t;
+        if (variant === "anim_aurora") {
+          ctx.fillStyle = baseGrad;
+          ctx.fillRect(0, 0, w, h);
 
+          const ribbons = [
+            { y: h * 0.28, amp: 38, freq: 0.0028, spd: 0.00035, color: "rgba(124,196,250,0.20)", blur: 70 },
+            { y: h * 0.37, amp: 48, freq: 0.0022, spd: -0.00028, color: "rgba(124,224,195,0.14)", blur: 84 },
+            { y: h * 0.45, amp: 32, freq: 0.0032, spd: 0.00042, color: "rgba(139,152,255,0.12)", blur: 75 },
+          ];
+          for (const rb of ribbons) {
+            ctx.beginPath();
+            ctx.moveTo(0, h);
+            for (let x = 0; x <= w; x += 36) {
+              const y =
+                rb.y +
+                Math.sin(x * rb.freq + t * rb.spd) * rb.amp +
+                Math.cos(x * rb.freq * 0.6 - t * rb.spd * 1.3) * (rb.amp * 0.45);
+              ctx.lineTo(x, y);
+            }
+            ctx.lineTo(w, 0);
+            ctx.lineTo(0, 0);
+            ctx.closePath();
+            const g = ctx.createLinearGradient(0, rb.y - rb.blur, 0, rb.y + rb.blur);
+            g.addColorStop(0, "transparent");
+            g.addColorStop(0.5, rb.color);
+            g.addColorStop(1, "transparent");
+            ctx.fillStyle = g;
+            ctx.fill();
+          }
+        } else if (variant === "anim_rain") {
+          ctx.fillStyle = baseGrad;
+          ctx.fillRect(0, 0, w, h);
+          ctx.strokeStyle = "#B8E1FF";
+          ctx.lineWidth = 1.0;
+          for (const d of drops) {
+            d.y += d.speed;
+            d.x -= d.speed * 0.12;
+            if (d.y > h + 24) {
+              d.y = -24;
+              d.x = Math.random() * (w + 90);
+            }
+            ctx.globalAlpha = d.alpha;
+            ctx.beginPath();
+            ctx.moveTo(d.x, d.y);
+            ctx.lineTo(d.x - d.len * 0.12, d.y + d.len);
+            ctx.stroke();
+          }
+          ctx.globalAlpha = 1;
+        } else if (variant === "anim_stars") {
+          ctx.fillStyle = "#06090F";
+          ctx.fillRect(0, 0, w, h);
+          for (const s of stars) {
+            const tw = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(t * 0.0015 * s.speed + s.phase));
+            ctx.globalAlpha = tw;
+            ctx.fillStyle = s.r > 1.4 ? "#BAE6FF" : "#FFFFFF";
+            ctx.beginPath();
+            ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.globalAlpha = 1;
+        }
+      }
       raf = requestAnimationFrame(draw);
     };
 
-    raf = requestAnimationFrame(draw);
+    const syncVisibility = () => {
+      const shouldRun = !document.hidden && document.hasFocus();
+      if (shouldRun && !running) {
+        running = true;
+        lastDraw = 0;
+        if (!raf) raf = requestAnimationFrame(draw);
+      } else if (!shouldRun && running) {
+        running = false;
+        if (raf) {
+          cancelAnimationFrame(raf);
+          raf = 0;
+        }
+      }
+    };
+
+    if (running) raf = requestAnimationFrame(draw);
+
+    window.addEventListener("resize", onResize);
+    document.addEventListener("visibilitychange", syncVisibility);
+    window.addEventListener("focus", syncVisibility);
+    window.addEventListener("blur", syncVisibility);
+
     return () => {
-      cancelAnimationFrame(raf);
+      running = false;
+      if (raf) cancelAnimationFrame(raf);
       window.removeEventListener("resize", onResize);
+      document.removeEventListener("visibilitychange", syncVisibility);
+      window.removeEventListener("focus", syncVisibility);
+      window.removeEventListener("blur", syncVisibility);
     };
   }, [variant]);
 

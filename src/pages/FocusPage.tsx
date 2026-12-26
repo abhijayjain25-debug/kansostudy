@@ -120,7 +120,7 @@ export const FocusPage: React.FC<FocusPageProps> = ({
   const fileRef = useRef<HTMLInputElement | null>(null);
   const dialRef = useRef<HTMLDivElement | null>(null);
 
-  // Smooth 60fps local clock anchored to backend timestamps (ZERO 2-3s skipping!)
+  // Exact 1-second aligned clock (ZERO 2-3s skipping, 60x lighter than 60fps React re-renders!)
   const clockOffsetRef = useRef<number>(snapshot.server_now_ms - Date.now());
   const [liveNowMs, setLiveNowMs] = useState<number>(snapshot.server_now_ms);
 
@@ -173,17 +173,27 @@ export const FocusPage: React.FC<FocusPageProps> = ({
   const isBreak = session?.phase === "break";
   const isPaused = session?.phase === "paused";
 
-  // Drive silky 60fps ring & exact 1-second digits via requestAnimationFrame while active
+  // Crisp second-boundary timer — exact 1s ticks with ~0% CPU overhead (GPU handles smooth ring glide!)
   useEffect(() => {
     if (!session || (!isRunning && !isBreak)) return;
-    let rafId = 0;
-    const tick = () => {
-      setLiveNowMs(Date.now() + clockOffsetRef.current);
-      rafId = requestAnimationFrame(tick);
+    let timeoutId = 0;
+    let cancelled = false;
+    const schedule = () => {
+      if (cancelled) return;
+      const now = Date.now() + clockOffsetRef.current;
+      const elapsedMs = Math.max(0, now - session.phase_started_at_ms);
+      const waitMs = Math.max(80, 1000 - (elapsedMs % 1000) + 12);
+      timeoutId = window.setTimeout(() => {
+        setLiveNowMs(Date.now() + clockOffsetRef.current);
+        schedule();
+      }, waitMs);
     };
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, [session?.id, session?.phase, isRunning, isBreak]);
+    schedule();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timeoutId);
+    };
+  }, [session?.id, session?.phase, session?.phase_started_at_ms, isRunning, isBreak]);
 
   let displayClock = formatClock(
     mode === "pomodoro" ? pf * 60 : mode === "open_flow" ? 0 : minutes * 60
@@ -291,9 +301,11 @@ export const FocusPage: React.FC<FocusPageProps> = ({
   const kx = cx + r * Math.cos(knobAng);
   const ky = cy + r * Math.sin(knobAng);
   const ringTransition =
-    isRunning || isBreak || isDraggingDial || isSlidingTimer
+    isDraggingDial || isSlidingTimer
       ? "stroke 300ms ease"
-      : "stroke-dashoffset 260ms cubic-bezier(0.22,1,0.36,1), stroke 300ms ease";
+      : isRunning || isBreak
+      ? "stroke-dashoffset 1000ms linear, stroke 300ms ease"
+      : "stroke-dashoffset 240ms cubic-bezier(0.22,1,0.36,1), stroke 300ms ease";
 
   const ticks = Array.from({ length: 60 }, (_, i) => {
     const major = i % 5 === 0;
@@ -507,7 +519,6 @@ export const FocusPage: React.FC<FocusPageProps> = ({
             className="absolute inset-0 pointer-events-none"
             style={{
               background: `rgba(7, 10, 15, ${dimDraft / 100})`,
-              backdropFilter: "blur(2px)",
             }}
           />
         </>
@@ -534,11 +545,13 @@ export const FocusPage: React.FC<FocusPageProps> = ({
             }}
           >
             <div
-              className={`absolute inset-10 rounded-full blur-3xl pointer-events-none ${
+              className={`absolute inset-10 rounded-full pointer-events-none ${
                 isRunning ? "animate-aura" : ""
               }`}
               style={{
-                background: isBreak ? "rgba(124,224,195,0.24)" : "rgba(140,210,255,0.22)",
+                background: isBreak
+                  ? "radial-gradient(circle, rgba(124,224,195,0.22) 0%, transparent 70%)"
+                  : "radial-gradient(circle, rgba(140,210,255,0.20) 0%, transparent 70%)",
               }}
             />
 

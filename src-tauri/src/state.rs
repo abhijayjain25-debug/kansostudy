@@ -355,6 +355,7 @@ pub struct AppRuntime {
     pub dirty: bool,
     pub last_saved_ms: i64,
     pub last_blocked_episode_key: Option<String>,
+    pub shield_suppress_until_ms: i64,
 }
 
 #[derive(Clone)]
@@ -382,6 +383,7 @@ impl AppState {
             dirty: false,
             last_saved_ms: now_ms(),
             last_blocked_episode_key: None,
+            shield_suppress_until_ms: 0,
         })))
     }
 

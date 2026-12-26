@@ -29,14 +29,16 @@ export const ShieldOverlay: React.FC = () => {
     };
   }, []);
 
-  // Smooth local countdown between backend updates so the Shield clock never stalls
+  // Smooth 1s local countdown between backend updates (zero unnecessary polling!)
   useEffect(() => {
     if (!payload) return;
-    const id = window.setInterval(() => setTickNow(Date.now()), 250);
+    const id = window.setInterval(() => setTickNow(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, [payload]);
 
-  if (!payload) return null;
+  if (!payload) {
+    return <div className="h-screen w-screen" style={{ background: "#070a0f" }} />;
+  }
 
   const deltaSecs = Math.max(0, Math.floor((tickNow - receivedAt) / 1000));
   const liveRemaining =

@@ -1,4 +1,4 @@
-use crate::engine::finish_session_locked;
+use crate::engine::{finish_session_locked, hide_shield_window};
 use crate::installed::scan_installed_apps;
 use crate::models::{
     ActiveSession, BlocklistConfig, CelebrationEvent, DashboardSnapshot, FocusMode,
@@ -173,10 +173,7 @@ pub fn take_break(
             }
         }
     }
-    if let Some(win) = app.get_webview_window("shield") {
-        let _ = win.hide();
-    }
-    let _ = app.emit("kanso://shield", Option::<ShieldPayload>::None);
+    hide_shield_window(&app);
     broadcast(&app, &state)
 }
 
@@ -196,15 +193,13 @@ pub fn end_session(
                 celebration = finish_session_locked(&mut rt.data, s, now);
                 rt.shield = None;
                 rt.last_blocked_episode_key = None;
+                rt.shield_suppress_until_ms = now + 800;
                 rt.last_saved_ms = now;
                 save_persisted(&rt.data);
             }
         }
     }
-    if let Some(win) = app.get_webview_window("shield") {
-        let _ = win.hide();
-    }
-    let _ = app.emit("kanso://shield", Option::<ShieldPayload>::None);
+    hide_shield_window(&app);
     if let Some(c) = celebration {
         let _ = app.emit("kanso://celebrate", &c);
     }
@@ -700,19 +695,22 @@ pub fn save_settings(
     broadcast(&app, &state)
 }
 
-#[tauri::command]
-pub fn shield_close_tab(app: AppHandle, state: State<'_, AppState>) {
+fn dismiss_shield_with_cooldown(app: &AppHandle, state: &State<'_, AppState>, suppress_ms: i64) -> isize {
     let target_hwnd = {
         let mut rt = state.0.lock().unwrap();
         let h = rt.shield.as_ref().map(|s| s.target_hwnd).unwrap_or(0);
         rt.shield = None;
         rt.last_blocked_episode_key = None;
+        rt.shield_suppress_until_ms = now_ms() + suppress_ms;
         h
     };
-    if let Some(win) = app.get_webview_window("shield") {
-        let _ = win.hide();
-    }
-    let _ = app.emit("kanso://shield", Option::<ShieldPayload>::None);
+    hide_shield_window(app);
+    target_hwnd
+}
+
+#[tauri::command]
+pub fn shield_close_tab(app: AppHandle, state: State<'_, AppState>) {
+    let target_hwnd = dismiss_shield_with_cooldown(&app, &state, 1400);
     if target_hwnd != 0 {
         send_browser_shortcut(target_hwnd, "close_tab");
     }
@@ -720,17 +718,7 @@ pub fn shield_close_tab(app: AppHandle, state: State<'_, AppState>) {
 
 #[tauri::command]
 pub fn shield_go_back(app: AppHandle, state: State<'_, AppState>) {
-    let target_hwnd = {
-        let mut rt = state.0.lock().unwrap();
-        let h = rt.shield.as_ref().map(|s| s.target_hwnd).unwrap_or(0);
-        rt.shield = None;
-        rt.last_blocked_episode_key = None;
-        h
-    };
-    if let Some(win) = app.get_webview_window("shield") {
-        let _ = win.hide();
-    }
-    let _ = app.emit("kanso://shield", Option::<ShieldPayload>::None);
+    let target_hwnd = dismiss_shield_with_cooldown(&app, &state, 1400);
     if target_hwnd != 0 {
         send_browser_shortcut(target_hwnd, "go_back");
     }
@@ -738,20 +726,10 @@ pub fn shield_go_back(app: AppHandle, state: State<'_, AppState>) {
 
 #[tauri::command]
 pub fn shield_return_to_work(app: AppHandle, state: State<'_, AppState>) {
-    let target_hwnd = {
-        let mut rt = state.0.lock().unwrap();
-        let h = rt.shield.as_ref().map(|s| s.target_hwnd).unwrap_or(0);
-        rt.shield = None;
-        rt.last_blocked_episode_key = None;
-        h
-    };
+    let target_hwnd = dismiss_shield_with_cooldown(&app, &state, 1200);
     if target_hwnd != 0 {
         minimize_window(target_hwnd);
     }
-    if let Some(win) = app.get_webview_window("shield") {
-        let _ = win.hide();
-    }
-    let _ = app.emit("kanso://shield", Option::<ShieldPayload>::None);
     if let Some(main) = app.get_webview_window("main") {
         let _ = main.show();
         let _ = main.unminimize();
@@ -769,15 +747,14 @@ pub fn shield_grant_pass(app: AppHandle, state: State<'_, AppState>) {
             if !s.strict {
                 s.pass_until_ms = Some(now + mins * 60 * 1000);
                 rt.shield = None;
+                rt.last_blocked_episode_key = None;
+                rt.shield_suppress_until_ms = now + 1000;
                 rt.last_saved_ms = now;
                 save_persisted(&rt.data);
             }
         }
     }
-    if let Some(win) = app.get_webview_window("shield") {
-        let _ = win.hide();
-    }
-    let _ = app.emit("kanso://shield", Option::<ShieldPayload>::None);
+    hide_shield_window(&app);
     broadcast(&app, &state);
 }
 

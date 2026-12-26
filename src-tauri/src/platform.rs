@@ -129,14 +129,16 @@ mod imp {
         UIA_ControlTypePropertyId, UIA_EditControlTypeId, UIA_ValuePatternId,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        keybd_event, GetLastInputInfo, KEYEVENTF_KEYUP, LASTINPUTINFO, VK_CONTROL, VK_LEFT,
+        GetLastInputInfo, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
+        KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, LASTINPUTINFO, VIRTUAL_KEY, VK_CONTROL, VK_LEFT,
         VK_MENU, VK_W,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumChildWindows, EnumWindows, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW,
         GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
         IsWindow, IsWindowVisible, SetForegroundWindow, SetWindowPos, ShowWindow, GWL_EXSTYLE,
-        HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_MINIMIZE, WS_EX_TOOLWINDOW,
+        HWND_NOTOPMOST, HWND_TOPMOST, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_SHOWWINDOW, SW_HIDE, SW_MINIMIZE, WS_EX_TOOLWINDOW,
     };
 
     unsafe fn window_title(hwnd: HWND) -> String {
@@ -353,13 +355,12 @@ mod imp {
             let len = GetClassNameW(child, &mut cls_buf);
             if len > 0 {
                 let cls = String::from_utf16_lossy(&cls_buf[..len as usize]);
-                if cls == "Chrome_RenderWidgetHostHWND" || cls == "Intermediate D3D Window" {
+                if cls == "Chrome_RenderWidgetHostHWND" {
                     let mut r = RECT::default();
                     if GetWindowRect(child, &mut r).is_ok() {
                         let w = (r.right - r.left).max(0);
                         let h = (r.bottom - r.top).max(0);
-                        // Ignore full-window overlay surfaces; pick the webpage content child
-                        if cls == "Chrome_RenderWidgetHostHWND" && w >= 300 && h >= 180 {
+                        if w >= 300 && h >= 180 {
                             let area = (w as i64) * (h as i64);
                             let ctx = &mut *(lparam.0 as *mut FindCtx);
                             if area > ctx.best_area {
@@ -388,10 +389,24 @@ mod imp {
                 LPARAM(&mut ctx as *mut _ as isize),
             );
         }
+        let win_right = win_rect.x + win_rect.width;
+        let win_bottom = win_rect.y + win_rect.height;
         if let Some(vp) = ctx.best {
-            // Sanity check: viewport should start below the browser tab bar
-            if vp.y >= win_rect.y + 40 {
-                return Some(vp);
+            // Strictly clamp viewport rect inside the browser window so Shield can NEVER spill
+            // onto the Windows taskbar, neighboring windows, or other monitors!
+            let x = vp.x.max(win_rect.x);
+            let y = vp.y.max(win_rect.y + 40);
+            let right = (vp.x + vp.width).min(win_right);
+            let bottom = (vp.y + vp.height).min(win_bottom);
+            let w = right - x;
+            let h = bottom - y;
+            if w >= 300 && h >= 180 {
+                return Some(WindowRectPx {
+                    x,
+                    y,
+                    width: w,
+                    height: h,
+                });
             }
         }
         // Clean fallback for Firefox/Zen: leave top 108px for tabs + URL bar + bookmarks
@@ -405,7 +420,7 @@ mod imp {
     }
 
     pub fn position_shield_rect(shield_hwnd_raw: isize, rect: &WindowRectPx) {
-        if shield_hwnd_raw == 0 {
+        if shield_hwnd_raw == 0 || rect.width < 200 || rect.height < 160 {
             return;
         }
         unsafe {
@@ -422,10 +437,45 @@ mod imp {
         }
     }
 
+    /// Hard-hides the Shield window and strips HWND_TOPMOST so it can NEVER linger or swallow clicks.
+    pub fn hide_shield_hard(shield_hwnd_raw: isize) {
+        if shield_hwnd_raw == 0 {
+            return;
+        }
+        unsafe {
+            let shield = HWND(shield_hwnd_raw as *mut _);
+            let _ = SetWindowPos(
+                shield,
+                HWND_NOTOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+            let _ = ShowWindow(shield, SW_HIDE);
+        }
+    }
+
     #[allow(dead_code)]
     pub fn position_shield_over(shield_hwnd_raw: isize, target_hwnd_raw: isize) {
         if let Some(rect) = get_window_rect_px(target_hwnd_raw) {
             position_shield_rect(shield_hwnd_raw, &rect);
+        }
+    }
+
+    fn key_input(vk: VIRTUAL_KEY, flags: windows::Win32::UI::Input::KeyboardAndMouse::KEYBD_EVENT_FLAGS) -> INPUT {
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    wScan: 0,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
         }
     }
 
@@ -436,23 +486,37 @@ mod imp {
         let action = action.to_string();
         std::thread::spawn(move || unsafe {
             let hwnd = HWND(target_hwnd_raw as *mut _);
-            if !IsWindow(hwnd).as_bool() {
+            if !IsWindow(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
                 return;
             }
+            // Wait for Shield SW_HIDE to finish before activating the browser window
+            std::thread::sleep(std::time::Duration::from_millis(60));
             let _ = SetForegroundWindow(hwnd);
-            std::thread::sleep(std::time::Duration::from_millis(55));
+            std::thread::sleep(std::time::Duration::from_millis(70));
+            // Only send the shortcut if the intended browser ACTUALLY has foreground focus!
+            if GetForegroundWindow() != hwnd {
+                return;
+            }
             match action.as_str() {
                 "close_tab" => {
-                    keybd_event(VK_CONTROL.0 as u8, 0, Default::default(), 0);
-                    keybd_event(VK_W.0 as u8, 0, Default::default(), 0);
-                    keybd_event(VK_W.0 as u8, 0, KEYEVENTF_KEYUP, 0);
-                    keybd_event(VK_CONTROL.0 as u8, 0, KEYEVENTF_KEYUP, 0);
+                    // Single atomic SendInput batch guarantees Ctrl is NEVER left stuck down!
+                    let inputs = [
+                        key_input(VK_CONTROL, Default::default()),
+                        key_input(VK_W, Default::default()),
+                        key_input(VK_W, KEYEVENTF_KEYUP),
+                        key_input(VK_CONTROL, KEYEVENTF_KEYUP),
+                    ];
+                    let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
                 }
                 "go_back" => {
-                    keybd_event(VK_MENU.0 as u8, 0, Default::default(), 0);
-                    keybd_event(VK_LEFT.0 as u8, 0, Default::default(), 0);
-                    keybd_event(VK_LEFT.0 as u8, 0, KEYEVENTF_KEYUP, 0);
-                    keybd_event(VK_MENU.0 as u8, 0, KEYEVENTF_KEYUP, 0);
+                    // Single atomic SendInput batch with EXTENDEDKEY for Left Arrow!
+                    let inputs = [
+                        key_input(VK_MENU, Default::default()),
+                        key_input(VK_LEFT, KEYEVENTF_EXTENDEDKEY),
+                        key_input(VK_LEFT, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP),
+                        key_input(VK_MENU, KEYEVENTF_KEYUP),
+                    ];
+                    let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
                 }
                 _ => {}
             }
@@ -489,6 +553,7 @@ mod imp {
         last_key: (isize, String),
         last_pair: Option<(String, String)>, // (domain, full_url)
         last_read_at: std::time::Instant,
+        last_fallback_scan_at: std::time::Instant,
     }
 
     impl BrowserUrlReader {
@@ -497,11 +562,13 @@ mod imp {
                 let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
                 let uia: Option<IUIAutomation> =
                     CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok();
+                let old = std::time::Instant::now() - std::time::Duration::from_secs(10);
                 Self {
                     uia,
                     last_key: (0, String::new()),
                     last_pair: None,
-                    last_read_at: std::time::Instant::now() - std::time::Duration::from_secs(5),
+                    last_read_at: old,
+                    last_fallback_scan_at: old,
                 }
             }
         }
@@ -516,21 +583,21 @@ mod imp {
                 return None;
             }
             let key = (hwnd_raw, title.to_string());
-            // Short 450ms TTL so SPA navigations (YouTube Shorts/Home/Videos) NEVER stick on stale URLs
+            // 750ms TTL keeps SPA navigation detection crisp while cutting UIA load sharply
             if key == self.last_key
-                && self.last_pair.is_some()
-                && self.last_read_at.elapsed() < std::time::Duration::from_millis(450)
+                && self.last_read_at.elapsed() < std::time::Duration::from_millis(750)
             {
                 return self.last_pair.clone();
             }
-            let pair = self.query_uia_url(hwnd_raw, exe_name);
+            let allow_fallback =
+                self.last_fallback_scan_at.elapsed() >= std::time::Duration::from_millis(3500);
+            let pair = self.query_uia_url(hwnd_raw, exe_name, allow_fallback);
             self.last_key = key;
             self.last_read_at = std::time::Instant::now();
-            if pair.is_some() {
-                self.last_pair = pair.clone();
-            } else {
-                self.last_pair = None;
+            if pair.is_none() && allow_fallback {
+                self.last_fallback_scan_at = std::time::Instant::now();
             }
+            self.last_pair = pair.clone();
             pair
         }
 
@@ -548,7 +615,12 @@ mod imp {
             Some((d, full))
         }
 
-        fn query_uia_url(&self, hwnd_raw: isize, exe_name: &str) -> Option<(String, String)> {
+        fn query_uia_url(
+            &self,
+            hwnd_raw: isize,
+            exe_name: &str,
+            allow_fallback: bool,
+        ) -> Option<(String, String)> {
             let uia = self.uia.as_ref()?;
             unsafe {
                 let hwnd = HWND(hwnd_raw as *mut _);
@@ -576,13 +648,16 @@ mod imp {
                     }
                 }
 
-                // 3. Fallback scan across Edit controls (up to 80, not truncated at 24)
+                // 3. Throttled fallback scan (only once per 3.5s so we never stall heavy browser tabs!)
+                if !allow_fallback {
+                    return None;
+                }
                 let val = VARIANT::from(UIA_EditControlTypeId.0);
                 let cond = uia
                     .CreatePropertyCondition(UIA_ControlTypePropertyId, &val)
                     .ok()?;
                 let edits = root.FindAll(TreeScope_Subtree, &cond).ok()?;
-                let count = edits.Length().unwrap_or(0).min(80);
+                let count = edits.Length().unwrap_or(0).min(48);
                 for i in 0..count {
                     let Ok(el) = edits.GetElement(i) else {
                         continue;
@@ -618,8 +693,8 @@ mod imp {
 #[cfg(windows)]
 pub use imp::{
     get_browser_viewport_rect_px, get_foreground_info, get_idle_seconds, get_window_rect_px,
-    is_window_alive_and_visible, list_running_apps, minimize_window, pause_media_if_playing,
-    position_shield_rect, send_browser_shortcut, BrowserUrlReader,
+    hide_shield_hard, is_window_alive_and_visible, list_running_apps, minimize_window,
+    pause_media_if_playing, position_shield_rect, send_browser_shortcut, BrowserUrlReader,
 };
 
 #[cfg(not(windows))]
@@ -640,6 +715,8 @@ pub fn get_browser_viewport_rect_px(_hwnd_raw: isize) -> Option<WindowRectPx> {
 }
 #[cfg(not(windows))]
 pub fn position_shield_rect(_shield_hwnd_raw: isize, _rect: &WindowRectPx) {}
+#[cfg(not(windows))]
+pub fn hide_shield_hard(_shield_hwnd_raw: isize) {}
 #[cfg(not(windows))]
 pub fn send_browser_shortcut(_target_hwnd_raw: isize, _action: &str) {}
 #[cfg(not(windows))]
