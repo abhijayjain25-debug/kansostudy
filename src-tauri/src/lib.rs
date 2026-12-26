@@ -108,6 +108,8 @@ pub fn run() {
             commands::add_journal_note,
             commands::save_settings,
             commands::shield_return_to_work,
+            commands::shield_close_tab,
+            commands::shield_go_back,
             commands::shield_grant_pass,
             commands::quit_app,
             commands::export_data_json,

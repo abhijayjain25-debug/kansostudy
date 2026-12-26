@@ -5,7 +5,9 @@ use crate::models::{
     InstalledAppInfo, JournalEntry, PomodoroConfig, RedeemedReward, RewardItem, RunningAppInfo,
     ScheduleRule, SessionPhase, ShieldPayload, StudyChannel, SubjectGoal, WeeklyGoal, WorkoutEntry,
 };
-use crate::platform::{list_running_apps, minimize_window, set_start_with_windows};
+use crate::platform::{
+    list_running_apps, minimize_window, send_browser_shortcut, set_start_with_windows,
+};
 use crate::state::{
     active_boost_mult, award_quest_progress, award_weekly_progress, check_achievements,
     compute_session_clocks, compute_streak, current_week_key, ensure_daily_quests, level_from_xp,
@@ -699,10 +701,49 @@ pub fn save_settings(
 }
 
 #[tauri::command]
+pub fn shield_close_tab(app: AppHandle, state: State<'_, AppState>) {
+    let target_hwnd = {
+        let mut rt = state.0.lock().unwrap();
+        let h = rt.shield.as_ref().map(|s| s.target_hwnd).unwrap_or(0);
+        rt.shield = None;
+        rt.last_blocked_episode_key = None;
+        h
+    };
+    if let Some(win) = app.get_webview_window("shield") {
+        let _ = win.hide();
+    }
+    let _ = app.emit("kanso://shield", Option::<ShieldPayload>::None);
+    if target_hwnd != 0 {
+        send_browser_shortcut(target_hwnd, "close_tab");
+    }
+}
+
+#[tauri::command]
+pub fn shield_go_back(app: AppHandle, state: State<'_, AppState>) {
+    let target_hwnd = {
+        let mut rt = state.0.lock().unwrap();
+        let h = rt.shield.as_ref().map(|s| s.target_hwnd).unwrap_or(0);
+        rt.shield = None;
+        rt.last_blocked_episode_key = None;
+        h
+    };
+    if let Some(win) = app.get_webview_window("shield") {
+        let _ = win.hide();
+    }
+    let _ = app.emit("kanso://shield", Option::<ShieldPayload>::None);
+    if target_hwnd != 0 {
+        send_browser_shortcut(target_hwnd, "go_back");
+    }
+}
+
+#[tauri::command]
 pub fn shield_return_to_work(app: AppHandle, state: State<'_, AppState>) {
     let target_hwnd = {
-        let rt = state.0.lock().unwrap();
-        rt.shield.as_ref().map(|s| s.target_hwnd).unwrap_or(0)
+        let mut rt = state.0.lock().unwrap();
+        let h = rt.shield.as_ref().map(|s| s.target_hwnd).unwrap_or(0);
+        rt.shield = None;
+        rt.last_blocked_episode_key = None;
+        h
     };
     if target_hwnd != 0 {
         minimize_window(target_hwnd);
@@ -710,6 +751,7 @@ pub fn shield_return_to_work(app: AppHandle, state: State<'_, AppState>) {
     if let Some(win) = app.get_webview_window("shield") {
         let _ = win.hide();
     }
+    let _ = app.emit("kanso://shield", Option::<ShieldPayload>::None);
     if let Some(main) = app.get_webview_window("main") {
         let _ = main.show();
         let _ = main.unminimize();

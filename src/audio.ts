@@ -13,6 +13,7 @@ class SoundEngine {
   private brownGain: GainNode | null = null;
   private rainGain: GainNode | null = null;
   private droneGain: GainNode | null = null;
+  private lastTickMs = 0;
   public uiEnabled = true;
 
   private ensure() {
@@ -104,6 +105,29 @@ class SoundEngine {
     this.brownGain.gain.setTargetAtTime(enabled ? levels.brown * 0.26 : 0, now, 0.28);
     this.rainGain.gain.setTargetAtTime(enabled ? levels.rain * 0.18 : 0, now, 0.28);
     this.droneGain.gain.setTargetAtTime(enabled ? levels.drone * 0.08 : 0, now, 0.28);
+  }
+
+  /** Subtle mechanical crown tick when scrolling or sliding the timer dial */
+  public playTick() {
+    if (!this.uiEnabled) return;
+    const nowMs = performance.now();
+    if (nowMs - this.lastTickMs < 48) return;
+    this.lastTickMs = nowMs;
+    try {
+      const ctx = this.ensure();
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(680, now);
+      osc.frequency.exponentialRampToValueAtTime(420, now + 0.018);
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(0.03, now + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.022);
+      osc.connect(g).connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.026);
+    } catch {}
   }
 
   /** Soft glassy hover pop */

@@ -1,87 +1,187 @@
 import React, { useEffect, useState } from "react";
-import { ArrowLeft, Clock, Lock, Shield } from "lucide-react";
+import { ArrowLeft, Lock, X } from "lucide-react";
 import { api, isTauriRuntime } from "../api";
+import { BrandIcon } from "../components/BrandIcon";
 import { ShieldPayload, formatClock } from "../types";
 
 export const ShieldOverlay: React.FC = () => {
   const [payload, setPayload] = useState<ShieldPayload | null>(null);
+  const [tickNow, setTickNow] = useState(() => Date.now());
+  const [receivedAt, setReceivedAt] = useState(() => Date.now());
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
     let unlisten: (() => void) | undefined;
-    void api.onShield((p) => setPayload(p)).then((fn) => {
+    const apply = (p: ShieldPayload | null) => {
+      setPayload(p);
+      const now = Date.now();
+      setReceivedAt(now);
+      setTickNow(now);
+    };
+    void api.onShield(apply).then((fn) => {
       unlisten = fn;
     });
     void api.getSnapshot().then((snap) => {
-      if (snap.shield) setPayload(snap.shield);
+      if (snap.shield) apply(snap.shield);
     });
     return () => {
       if (unlisten) unlisten();
     };
   }, []);
 
+  // Smooth local countdown between backend updates so the Shield clock never stalls
+  useEffect(() => {
+    if (!payload) return;
+    const id = window.setInterval(() => setTickNow(Date.now()), 250);
+    return () => window.clearInterval(id);
+  }, [payload]);
+
   if (!payload) return null;
+
+  const deltaSecs = Math.max(0, Math.floor((tickNow - receivedAt) / 1000));
+  const liveRemaining =
+    payload.remaining_secs !== null
+      ? Math.max(0, payload.remaining_secs - deltaSecs)
+      : null;
+  const liveElapsed = payload.elapsed_secs + deltaSecs;
+
+  const isBrowser =
+    payload.target_kind === "domain" || payload.target_kind === "youtube";
+  const isYt = payload.target_kind === "youtube";
+
+  const iconKey = isYt ? "youtube.com" : payload.target_name;
+
+  const ringSize = 196;
+  const r = 84;
+  const cx = ringSize / 2;
+  const cy = ringSize / 2;
+  const circ = 2 * Math.PI * r;
+  const total =
+    liveRemaining !== null ? Math.max(1, liveElapsed + liveRemaining) : 3600;
+  const prog =
+    liveRemaining !== null
+      ? Math.max(0.02, Math.min(1, liveRemaining / total))
+      : ((liveElapsed % 3600) / 3600) || 0.25;
 
   return (
     <div
-      className="h-screen w-screen flex items-center justify-center p-8"
+      className="h-screen w-screen flex flex-col items-center justify-center p-6 select-none"
       style={{
-        background: "rgba(12, 13, 13, 0.90)",
-        backdropFilter: "blur(26px)",
+        background:
+          "radial-gradient(50% 48% at 50% 46%, rgba(140, 210, 255, 0.14), transparent 72%), #070a0f",
       }}
     >
-      <div className="popover-shell w-full max-w-md rounded-3xl p-8 text-center animate-pop">
-        <div
-          className="w-12 h-12 mx-auto rounded-2xl flex items-center justify-center mb-5"
-          style={{
-            background: "rgba(255,255,255,0.08)",
-            color: "#FFFFFF",
-          }}
-        >
-          <Shield size={22} />
+      <div className="flex flex-col items-center text-center animate-system-in max-w-md">
+        {/* Clean Regain-inspired Live Countdown Ring with Blocked App/Site Badge */}
+        <div className="relative mb-6" style={{ width: ringSize, height: ringSize }}>
+          <div
+            className="absolute inset-4 rounded-full blur-2xl pointer-events-none animate-aura"
+            style={{ background: "rgba(140, 210, 255, 0.20)" }}
+          />
+          <svg width={ringSize} height={ringSize} viewBox={`0 0 ${ringSize} ${ringSize}`}>
+            <circle
+              cx={cx}
+              cy={cy}
+              r={r}
+              fill="rgba(11, 16, 25, 0.85)"
+              stroke="rgba(166, 212, 255, 0.14)"
+              strokeWidth="8"
+            />
+            <circle
+              cx={cx}
+              cy={cy}
+              r={r}
+              fill="none"
+              stroke="#8CD2FF"
+              strokeWidth="8"
+              strokeLinecap="round"
+              strokeDasharray={circ}
+              strokeDashoffset={circ * (1 - prog)}
+              transform={`rotate(-90 ${cx} ${cy})`}
+              style={{
+                transition: "stroke-dashoffset 450ms linear",
+                filter: "drop-shadow(0 0 12px rgba(140,210,255,0.55))",
+              }}
+            />
+          </svg>
+
+          <div className="absolute inset-0 flex flex-col items-center justify-center">
+            <span className="font-clock font-extrabold text-[34px] text-white leading-none">
+              {liveRemaining !== null
+                ? formatClock(liveRemaining)
+                : formatClock(liveElapsed)}
+            </span>
+            <span className="text-[11px] font-medium text-[#7D91A8] mt-1.5">
+              {liveRemaining !== null ? "remaining" : "focused"}
+            </span>
+          </div>
+
+          {/* Tucked blocked app / website sticker badge */}
+          <div className="absolute top-1 right-1">
+            <div className="relative">
+              <BrandIcon id={iconKey} size={46} tilt={7} whiteFrame />
+              <span
+                className="w-4 h-4 rounded-full absolute -bottom-1 -right-1 border-2 border-[#070a0f]"
+                style={{ background: "#F26D7D" }}
+              />
+            </div>
+          </div>
         </div>
 
-        <p className="text-[11px] uppercase tracking-[0.2em] text-[#8A8C88] mb-2">
-          {payload.reason}
-        </p>
-        <h1 className="font-display font-extrabold text-3xl text-white leading-tight mb-2">
-          Back to your work.
+        {/* Crisp Title & Reason */}
+        <h1 className="font-display font-bold text-2xl text-white leading-snug mb-1.5">
+          {isYt
+            ? `${payload.target_name} is blocked`
+            : `${payload.target_name} is blocked during focus`}
         </h1>
-        <p className="text-sm text-[#A8A9A6] mb-5">
-          <span className="font-semibold text-white">{payload.target_name}</span> is
-          blocked until your focus session ends.
+        <p className="text-sm text-[#8FA2B8] mb-7">
+          {payload.reason}
+          {payload.blocked_attempts > 1 ? ` · Caught ${payload.blocked_attempts}×` : ""}
         </p>
 
-        <div className="inline-flex items-center gap-3 px-4 py-2 rounded-full bg-white/[0.06] border border-white/[0.08] mb-7 text-xs">
-          <span className="flex items-center gap-1.5 font-mono-tab text-white">
-            <Clock size={12} />
-            {payload.remaining_secs !== null
-              ? `${formatClock(payload.remaining_secs)} left`
-              : `${formatClock(payload.elapsed_secs)} focused`}
-          </span>
-          <span className="text-[#6E706C]">·</span>
-          <span className="text-[#A8A9A6]">#{payload.blocked_attempts} caught</span>
+        {/* Contextual Actions (matches Regain's ultra-fast escape flow!) */}
+        <div className="flex flex-wrap items-center justify-center gap-2.5">
+          {isBrowser ? (
+            <>
+              <button
+                onClick={() => void api.shieldCloseTab()}
+                className="px-6 py-2.5 rounded-full bg-white text-[#070a0f] hover:bg-[#E4F2FF] text-sm font-bold flex items-center gap-1.5 cursor-pointer transition-all active:scale-95"
+              >
+                <X size={15} />
+                Close tab
+              </button>
+              <button
+                onClick={() => void api.shieldGoBack()}
+                className="px-5 py-2.5 rounded-full frost-pill text-sm font-semibold text-[#D4E4F4] hover:text-white flex items-center gap-1.5 cursor-pointer transition-all active:scale-95"
+              >
+                <ArrowLeft size={14} />
+                Go back
+              </button>
+            </>
+          ) : (
+            <button
+              onClick={() => void api.shieldReturnToWork()}
+              className="px-6 py-2.5 rounded-full bg-[#8CD2FF] hover:bg-[#BAE6FF] text-[#070a0f] text-sm font-bold flex items-center gap-2 cursor-pointer transition-all active:scale-95"
+            >
+              <ArrowLeft size={15} />
+              Return to focus
+            </button>
+          )}
         </div>
 
-        <div className="flex flex-col gap-2.5">
-          <button
-            onClick={() => void api.shieldReturnToWork()}
-            className="w-full py-3 rounded-full bg-[#8CD2FF] hover:bg-[#BAE6FF] text-[#070A0F] text-sm font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors"
-          >
-            <ArrowLeft size={15} />
-            Return to focus
-          </button>
-
+        {/* Flexible pass vs Strict lock */}
+        <div className="mt-5">
           {!payload.strict ? (
             <button
               onClick={() => void api.shieldGrantPass()}
-              className="w-full py-2.5 rounded-full bg-white/[0.06] hover:bg-white/[0.1] text-xs font-medium text-[#D4D5D2] cursor-pointer"
+              className="text-xs font-medium text-[#7D91A8] hover:text-[#CCEBF9] cursor-pointer transition-colors"
             >
               Take a {payload.pass_minutes}-minute pass
             </button>
           ) : (
-            <div className="flex items-center justify-center gap-1.5 text-xs text-[#F05A5A] pt-1">
-              <Lock size={12} /> Strict mode locked until session ends
+            <div className="flex items-center justify-center gap-1.5 text-xs text-[#8FA2B8]">
+              <Lock size={12} className="text-[#8CD2FF]" />
+              Strict mode locked until session ends
             </div>
           )}
         </div>

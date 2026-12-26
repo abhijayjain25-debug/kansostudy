@@ -123,6 +123,8 @@ export const api = {
   saveSettings: (settings: AppSettings) =>
     invoke<DashboardSnapshot>("save_settings", { settings }),
   shieldReturnToWork: () => invoke<void>("shield_return_to_work"),
+  shieldCloseTab: () => invoke<void>("shield_close_tab"),
+  shieldGoBack: () => invoke<void>("shield_go_back"),
   shieldGrantPass: () => invoke<void>("shield_grant_pass"),
   quitApp: () => invoke<void>("quit_app"),
   exportDataJson: () => invoke<string>("export_data_json"),

@@ -99,6 +99,7 @@ export const FocusPage: React.FC<FocusPageProps> = ({
   const [mode, setMode] = useState<FocusMode>("deep_block");
   const [minutes, setMinutes] = useState(25);
   const [customDraft, setCustomDraft] = useState("75");
+  const [customError, setCustomError] = useState<string | null>(null);
   const [pomoPreset, setPomoPreset] = useState<0 | 1 | 2>(0);
   const [longBreak, setLongBreak] = useState(30);
   const [rounds, setRounds] = useState(4);
@@ -114,13 +115,38 @@ export const FocusPage: React.FC<FocusPageProps> = ({
   // Smooth local slider state so brightness drag NEVER glitches against IPC snapshots!
   const [dimDraft, setDimDraft] = useState<number>(settings.focus_bg_dim ?? 62);
   const [isDraggingDim, setIsDraggingDim] = useState(false);
+  const [isDraggingDial, setIsDraggingDial] = useState(false);
+  const [isSlidingTimer, setIsSlidingTimer] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const dialRef = useRef<HTMLDivElement | null>(null);
+
+  // Smooth 60fps local clock anchored to backend timestamps (ZERO 2-3s skipping!)
+  const clockOffsetRef = useRef<number>(snapshot.server_now_ms - Date.now());
+  const [liveNowMs, setLiveNowMs] = useState<number>(snapshot.server_now_ms);
+
+  useEffect(() => {
+    clockOffsetRef.current = snapshot.server_now_ms - Date.now();
+    setLiveNowMs(snapshot.server_now_ms);
+  }, [snapshot.server_now_ms]);
 
   useEffect(() => {
     if (!isDraggingDim) {
       setDimDraft(settings.focus_bg_dim ?? 62);
     }
   }, [settings.focus_bg_dim, isDraggingDim]);
+
+  // Escape key closes any open popover or custom timer dialog cleanly
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpenMenu(null);
+        setPopoverOpen(false);
+        setConfirmEnd(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const commitDim = (val: number) => {
     setIsDraggingDim(false);
@@ -141,39 +167,133 @@ export const FocusPage: React.FC<FocusPageProps> = ({
   const cy = dialSize / 2;
   const r = 148;
   const circ = 2 * Math.PI * r;
+  const DIAL_MAX_MINS = 180;
 
   const isRunning = session?.phase === "running";
   const isBreak = session?.phase === "break";
   const isPaused = session?.phase === "paused";
 
+  // Drive silky 60fps ring & exact 1-second digits via requestAnimationFrame while active
+  useEffect(() => {
+    if (!session || (!isRunning && !isBreak)) return;
+    let rafId = 0;
+    const tick = () => {
+      setLiveNowMs(Date.now() + clockOffsetRef.current);
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [session?.id, session?.phase, isRunning, isBreak]);
+
   let displayClock = formatClock(
     mode === "pomodoro" ? pf * 60 : mode === "open_flow" ? 0 : minutes * 60
   );
+  let liveElapsedSecs = snapshot.session_elapsed_secs;
   let progress = 1;
+
   if (session) {
+    const phaseElapsedMs =
+      isRunning || isBreak ? Math.max(0, liveNowMs - session.phase_started_at_ms) : 0;
+    const phaseElapsedF = phaseElapsedMs / 1000;
+    const elapsedFocusF = isRunning
+      ? session.accumulated_focus_secs + phaseElapsedF
+      : session.accumulated_focus_secs;
+    liveElapsedSecs = Math.floor(elapsedFocusF);
+
     if (isBreak) {
-      displayClock = formatClock(snapshot.break_remaining_secs ?? 0);
-      progress = Math.min(
-        1,
-        (snapshot.break_remaining_secs ?? 0) / Math.max(1, session.break_duration_secs ?? 300)
-      );
-    } else if (snapshot.session_remaining_secs !== null) {
-      displayClock = formatClock(snapshot.session_remaining_secs);
-      const total = Math.max(1, snapshot.session_elapsed_secs + snapshot.session_remaining_secs);
-      progress = Math.max(0, Math.min(1, snapshot.session_remaining_secs / total));
+      const breakTotal = Math.max(1, session.break_duration_secs ?? 300);
+      const breakRemF = Math.max(0, breakTotal - phaseElapsedF);
+      displayClock = formatClock(Math.ceil(breakRemF));
+      progress = Math.max(0, Math.min(1, breakRemF / breakTotal));
+    } else if (session.target_duration_secs !== null) {
+      const target = Math.max(1, session.target_duration_secs);
+      const remF = Math.max(0, target - elapsedFocusF);
+      displayClock = formatClock(Math.ceil(remF));
+      progress = Math.max(0, Math.min(1, remF / target));
     } else {
-      displayClock = formatClock(snapshot.session_elapsed_secs);
-      progress = (snapshot.session_elapsed_secs % 3600) / 3600;
+      displayClock = formatClock(liveElapsedSecs);
+      progress = (elapsedFocusF % 3600) / 3600;
     }
   } else if (mode === "deep_block") {
-    progress = Math.min(1, minutes / Math.max(120, minutes));
+    progress = Math.max(0.02, Math.min(1, minutes / DIAL_MAX_MINS));
+  } else if (mode === "pomodoro") {
+    progress = Math.max(0.08, Math.min(1, pf / 90));
+  } else {
+    progress = 0.08;
   }
+
+  const updateMinutesFromPointer = (clientX: number, clientY: number, shiftKey: boolean) => {
+    const el = dialRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const dx = clientX - (rect.left + rect.width / 2);
+    const dy = clientY - (rect.top + rect.height / 2);
+    // Angle starting from 12 o'clock moving clockwise in [0, 2π)
+    let angle = Math.atan2(dy, dx) + Math.PI / 2;
+    if (angle < 0) angle += Math.PI * 2;
+    const rawMins = (angle / (Math.PI * 2)) * DIAL_MAX_MINS;
+    let next = shiftKey || rawMins <= 15 ? Math.round(rawMins) : Math.round(rawMins / 5) * 5;
+    next = Math.max(1, Math.min(DIAL_MAX_MINS, next));
+    // Prevent harsh wraparound across 12 o'clock while dragging
+    setMinutes((prev) => {
+      if (prev >= 150 && next <= 25) {
+        if (prev !== DIAL_MAX_MINS) soundEngine.playTick();
+        return DIAL_MAX_MINS;
+      }
+      if (prev <= 25 && next >= 150) {
+        if (prev !== 1) soundEngine.playTick();
+        return 1;
+      }
+      if (next !== prev) soundEngine.playTick();
+      return next;
+    });
+  };
+
+  const handleDialPointerDown = (e: React.PointerEvent<SVGCircleElement>) => {
+    if (session || mode !== "deep_block") return;
+    e.preventDefault();
+    e.stopPropagation();
+    (e.currentTarget as SVGCircleElement).setPointerCapture(e.pointerId);
+    setIsDraggingDial(true);
+    updateMinutesFromPointer(e.clientX, e.clientY, e.shiftKey);
+  };
+
+  const handleDialPointerMove = (e: React.PointerEvent<SVGCircleElement>) => {
+    if (!isDraggingDial) return;
+    updateMinutesFromPointer(e.clientX, e.clientY, e.shiftKey);
+  };
+
+  const handleDialPointerUp = (e: React.PointerEvent<SVGCircleElement>) => {
+    if (!isDraggingDial) return;
+    setIsDraggingDial(false);
+    try {
+      (e.currentTarget as SVGCircleElement).releasePointerCapture(e.pointerId);
+    } catch {}
+  };
+
+  const applyCustomMinutes = (raw: string) => {
+    const num = Number(raw.trim());
+    if (!Number.isFinite(num) || num < 1 || num > 360) {
+      setCustomError("Enter a whole number between 1 and 360 minutes.");
+      return;
+    }
+    const clamped = Math.round(num);
+    setMinutes(clamped);
+    setCustomDraft(String(clamped));
+    setCustomError(null);
+    setOpenMenu(null);
+    soundEngine.playClick();
+  };
 
   const ringColor = isBreak ? "#7CE0C3" : isPaused ? "#6E8096" : "#8CD2FF";
   const dashOffset = circ * (1 - progress);
   const knobAng = -Math.PI / 2 + progress * Math.PI * 2;
   const kx = cx + r * Math.cos(knobAng);
   const ky = cy + r * Math.sin(knobAng);
+  const ringTransition =
+    isRunning || isBreak || isDraggingDial || isSlidingTimer
+      ? "stroke 300ms ease"
+      : "stroke-dashoffset 260ms cubic-bezier(0.22,1,0.36,1), stroke 300ms ease";
 
   const ticks = Array.from({ length: 60 }, (_, i) => {
     const major = i % 5 === 0;
@@ -238,7 +358,7 @@ export const FocusPage: React.FC<FocusPageProps> = ({
 
   const todayStats = snapshot.data.days[snapshot.today_key];
   const todayFocusSecs =
-    (todayStats?.focus_secs ?? 0) + (session ? snapshot.session_elapsed_secs : 0);
+    (todayStats?.focus_secs ?? 0) + (session ? liveElapsedSecs : 0);
   const dailyPct = Math.min(
     100,
     Math.round((todayFocusSecs / Math.max(1, settings.daily_goal_minutes * 60)) * 100)
@@ -271,7 +391,8 @@ export const FocusPage: React.FC<FocusPageProps> = ({
     });
   };
 
-  const anyMenuOpen = openMenu !== null;
+  const anyMenuOpen = (openMenu !== null && openMenu !== "custom") || popoverOpen;
+  const sliderPct = Math.min(100, Math.max(0, ((Math.min(minutes, DIAL_MAX_MINS) - 1) / (DIAL_MAX_MINS - 1)) * 100));
 
   return (
     <div className="h-full flex flex-col justify-between relative overflow-hidden">
@@ -279,8 +400,96 @@ export const FocusPage: React.FC<FocusPageProps> = ({
       {anyMenuOpen && (
         <div
           className="fixed inset-0 z-30"
-          onClick={() => setOpenMenu(null)}
+          onClick={() => {
+            setOpenMenu(null);
+            setPopoverOpen(false);
+          }}
         />
+      )}
+
+      {/* Custom Duration Modal — rendered OUTSIDE the z-10 stacking context so clicks ALWAYS work! */}
+      {openMenu === "custom" && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center p-4"
+          style={{ background: "rgba(5, 8, 13, 0.56)", backdropFilter: "blur(8px)" }}
+          onClick={() => {
+            setOpenMenu(null);
+            setCustomError(null);
+          }}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault();
+              applyCustomMinutes(customDraft);
+            }}
+            className="popover-shell rounded-3xl p-6 w-full max-w-xs animate-system-in flex flex-col gap-4"
+          >
+            <div>
+              <div className="font-display font-bold text-base text-white">Custom Focus Timer</div>
+              <div className="text-xs text-[#8FA2B8] mt-0.5">Choose any duration from 1 to 360 minutes</div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <input
+                autoFocus
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={360}
+                value={customDraft}
+                onChange={(e) => {
+                  setCustomDraft(e.target.value);
+                  if (customError) setCustomError(null);
+                }}
+                onFocus={(e) => e.target.select()}
+                className="flex-1 px-4 py-2.5 rounded-xl bg-white/[0.08] border border-[#8CD2FF]/25 focus:border-[#8CD2FF] text-white font-mono-tab text-lg font-bold outline-none transition-colors"
+                placeholder="e.g. 75"
+              />
+              <span className="text-xs font-semibold text-[#8FA2B8]">min</span>
+            </div>
+
+            {customError && (
+              <div className="text-xs text-[#F26D7D] -mt-2">{customError}</div>
+            )}
+
+            <div className="flex flex-wrap gap-1.5">
+              {[10, 35, 75, 90, 120, 180].map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => applyCustomMinutes(String(v))}
+                  className="px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer transition-colors"
+                  style={{
+                    background: Number(customDraft) === v ? "rgba(140,210,255,0.22)" : "rgba(255,255,255,0.06)",
+                    color: Number(customDraft) === v ? "#CCEBF9" : "#A8B8CC",
+                  }}
+                >
+                  {v >= 60 && v % 60 === 0 ? `${v / 60}h` : `${v}m`}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenMenu(null);
+                  setCustomError(null);
+                }}
+                className="flex-1 py-2.5 rounded-full bg-white/[0.06] hover:bg-white/[0.11] text-xs font-semibold text-[#C8D6E6] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="flex-1 py-2.5 rounded-full bg-[#8CD2FF] hover:bg-[#BAE6FF] text-[#070A0F] text-xs font-bold cursor-pointer"
+              >
+                Set Timer
+              </button>
+            </div>
+          </form>
+        </div>
       )}
 
       {/* Animated procedural backgrounds */}
@@ -307,15 +516,21 @@ export const FocusPage: React.FC<FocusPageProps> = ({
       {/* Main layout: Dial + Controls on left/center, OPTIONAL Live Stats Sidebar on right */}
       <div className="flex-1 flex items-center justify-center px-8 lg:px-12 relative z-10 gap-10 xl:gap-14 min-h-0">
         {/* Left/Center Focus Zone */}
-        <div className="flex flex-col md:flex-row items-center gap-10 lg:gap-14">
+        <div className="flex flex-col md:flex-row items-center gap-10 lg:gap-14 animate-dial-rise">
           <div
+            ref={dialRef}
             className="relative flex items-center justify-center select-none shrink-0"
             style={{ width: dialSize, height: dialSize }}
             onWheel={(e) => {
               if (session || mode !== "deep_block") return;
-              const delta = e.deltaY < 0 ? 5 : -5;
-              setMinutes((m) => Math.max(1, Math.min(360, m + delta)));
-              soundEngine.playHover();
+              e.preventDefault();
+              setMinutes((m) => {
+                const step = e.shiftKey || m < 15 ? 1 : 5;
+                const delta = e.deltaY < 0 ? step : -step;
+                const next = Math.max(1, Math.min(360, m + delta));
+                if (next !== m) soundEngine.playTick();
+                return next;
+              });
             }}
           >
             <div
@@ -355,15 +570,45 @@ export const FocusPage: React.FC<FocusPageProps> = ({
                 strokeDashoffset={dashOffset}
                 transform={`rotate(-90 ${cx} ${cy})`}
                 style={{
-                  transition: "stroke-dashoffset 450ms cubic-bezier(0.22,1,0.36,1), stroke 300ms ease",
+                  transition: ringTransition,
                   filter: `drop-shadow(0 0 12px ${ringColor}88)`,
                 }}
               />
-              <circle cx={kx} cy={ky} r="10" fill={`${ringColor}44`} />
-              <circle cx={kx} cy={ky} r="5" fill="#FFFFFF" stroke={ringColor} strokeWidth="2.5" />
+              {/* Invisible wide drag-hit ring so users can slide anywhere on the dial! */}
+              {!session && mode === "deep_block" && (
+                <circle
+                  cx={cx}
+                  cy={cy}
+                  r={r}
+                  fill="none"
+                  stroke="transparent"
+                  strokeWidth="36"
+                  style={{ cursor: isDraggingDial ? "grabbing" : "grab", touchAction: "none" }}
+                  onPointerDown={handleDialPointerDown}
+                  onPointerMove={handleDialPointerMove}
+                  onPointerUp={handleDialPointerUp}
+                  onPointerCancel={handleDialPointerUp}
+                />
+              )}
+              <circle
+                cx={kx}
+                cy={ky}
+                r={isDraggingDial ? 15 : 10}
+                fill={`${ringColor}44`}
+                style={{ pointerEvents: "none", transition: isRunning || isBreak || isDraggingDial ? "none" : "r 140ms ease" }}
+              />
+              <circle
+                cx={kx}
+                cy={ky}
+                r={isDraggingDial ? 7 : 5.5}
+                fill="#FFFFFF"
+                stroke={ringColor}
+                strokeWidth="2.5"
+                style={{ pointerEvents: "none" }}
+              />
             </svg>
 
-            <div className="absolute inset-0 flex flex-col items-center justify-center">
+            <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
               <button
                 onMouseEnter={() => soundEngine.playHover()}
                 onClick={() => {
@@ -371,7 +616,7 @@ export const FocusPage: React.FC<FocusPageProps> = ({
                   soundEngine.playClick();
                   setSubjectIdx((i) => i + 1);
                 }}
-                className="flex items-center gap-2 px-3.5 py-1.5 rounded-full mb-3 text-xs font-semibold cursor-pointer hover:bg-white/10"
+                className="pointer-events-auto flex items-center gap-2 px-3.5 py-1.5 rounded-full mb-3 text-xs font-semibold cursor-pointer hover:bg-white/10 transition-colors"
                 style={{
                   background: "rgba(140,210,255,0.1)",
                   border: "1px solid rgba(140,210,255,0.22)",
@@ -388,13 +633,14 @@ export const FocusPage: React.FC<FocusPageProps> = ({
                   if (session || mode !== "deep_block") return;
                   soundEngine.playClick();
                   setCustomDraft(String(minutes));
+                  setCustomError(null);
                   setOpenMenu("custom");
                 }}
-                className={`font-clock font-extrabold text-white leading-none ${
+                className={`pointer-events-auto font-clock font-extrabold text-white leading-none ${
                   !session && mode === "deep_block" ? "cursor-pointer hover:text-[#CCEBF9] transition-colors" : "cursor-default"
                 }`}
                 style={{ fontSize: displayClock.length > 5 ? 52 : 66 }}
-                title={!session && mode === "deep_block" ? "Click to set a custom duration" : undefined}
+                title={!session && mode === "deep_block" ? "Click to type custom duration • Scroll or drag dial to adjust" : undefined}
               >
                 {displayClock}
               </button>
@@ -406,7 +652,7 @@ export const FocusPage: React.FC<FocusPageProps> = ({
                   soundEngine.playToggle(!strict);
                   setStrict((v) => !v);
                 }}
-                className="mt-4 flex items-center gap-1.5 px-4 py-1.5 rounded-full text-[11px] font-bold tracking-[0.08em] uppercase border cursor-pointer transition-all"
+                className="pointer-events-auto mt-4 flex items-center gap-1.5 px-4 py-1.5 rounded-full text-[11px] font-bold tracking-[0.08em] uppercase border cursor-pointer transition-all"
                 style={{
                   background: (session ? session.strict : strict) ? "rgba(140,210,255,0.16)" : "transparent",
                   borderColor: (session ? session.strict : strict)
@@ -419,6 +665,12 @@ export const FocusPage: React.FC<FocusPageProps> = ({
                 {(session ? session.strict : strict) ? "STRICT" : "FLEXIBLE"}
               </button>
 
+              {!session && mode === "deep_block" && (
+                <div className="mt-3 text-[10.5px] font-medium text-[#7D91A8]/85 tracking-wide">
+                  {isDraggingDial ? `${minutes} min` : "Drag ring · Scroll · Click digits"}
+                </div>
+              )}
+
               {(session?.mode ?? mode) === "pomodoro" && (
                 <div className="flex items-center gap-2 mt-4">
                   {Array.from(
@@ -426,7 +678,7 @@ export const FocusPage: React.FC<FocusPageProps> = ({
                     (_, i) => (
                       <span
                         key={i}
-                        className="w-2 h-2 rounded-full"
+                        className="w-2 h-2 rounded-full transition-colors"
                         style={{
                           background:
                             i + 1 <= (session?.current_round ?? 1)
@@ -439,88 +691,107 @@ export const FocusPage: React.FC<FocusPageProps> = ({
                 </div>
               )}
             </div>
-
-            {/* Custom Duration Popover */}
-            {openMenu === "custom" && (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const parsed = Math.max(1, Math.min(360, parseInt(customDraft, 10) || 25));
-                  setMinutes(parsed);
-                  setOpenMenu(null);
-                  soundEngine.playClick();
-                }}
-                className="popover-shell absolute -bottom-6 z-40 rounded-2xl p-4 w-64 animate-pop flex flex-col gap-3"
-              >
-                <div className="text-xs font-bold text-white">Custom Focus Timer (1–360 min)</div>
-                <div className="flex gap-2">
-                  <input
-                    autoFocus
-                    type="number"
-                    min={1}
-                    max={360}
-                    value={customDraft}
-                    onChange={(e) => setCustomDraft(e.target.value)}
-                    className="flex-1 px-3 py-2 rounded-xl bg-white/[0.08] text-white font-mono-tab text-sm outline-none"
-                  />
-                  <button
-                    type="submit"
-                    className="px-4 py-2 rounded-xl bg-[#8CD2FF] text-[#070A0F] text-xs font-bold cursor-pointer"
-                  >
-                    Set
-                  </button>
-                </div>
-              </form>
-            )}
           </div>
 
-          {/* Stacked Pill Selectors */}
+          {/* Stacked Pill Selectors + Sleek Slide Bar */}
           {!session ? (
             <div className="flex flex-col items-start gap-3.5">
               {mode === "deep_block" && (
-                <div className="frost-pill flex items-center gap-1 p-1.5 rounded-full flex-wrap">
-                  {[
-                    { m: 15, l: "15m" },
-                    { m: 25, l: "25m" },
-                    { m: 45, l: "45m" },
-                    { m: 60, l: "1h" },
-                  ].map((opt) => (
+                <div key="preset-deep" className="flex flex-col gap-3 w-full animate-mode-swap">
+                  <div className="frost-pill flex items-center gap-1 p-1.5 rounded-full flex-wrap">
+                    {[
+                      { m: 15, l: "15m" },
+                      { m: 25, l: "25m" },
+                      { m: 45, l: "45m" },
+                      { m: 60, l: "1h" },
+                    ].map((opt) => (
+                      <button
+                        key={opt.m}
+                        onMouseEnter={() => soundEngine.playHover()}
+                        onClick={() => {
+                          soundEngine.playClick();
+                          setMinutes(opt.m);
+                        }}
+                        className="px-4 py-2 rounded-full text-[13.5px] font-semibold cursor-pointer active:scale-[0.96]"
+                        style={{
+                          transition: "background 200ms cubic-bezier(0.22,1,0.36,1), color 180ms ease, transform 120ms ease",
+                          background: minutes === opt.m ? "#F5F9FF" : "transparent",
+                          color: minutes === opt.m ? "#090D14" : "#B8C7D9",
+                        }}
+                      >
+                        {opt.l}
+                      </button>
+                    ))}
                     <button
-                      key={opt.m}
                       onMouseEnter={() => soundEngine.playHover()}
                       onClick={() => {
                         soundEngine.playClick();
-                        setMinutes(opt.m);
+                        setCustomDraft(String(minutes));
+                        setCustomError(null);
+                        setOpenMenu("custom");
                       }}
-                      className="px-4 py-2 rounded-full text-[13.5px] font-semibold transition-all cursor-pointer"
+                      className="px-3.5 py-2 rounded-full text-[13.5px] font-semibold cursor-pointer active:scale-[0.96]"
                       style={{
-                        background: minutes === opt.m ? "#F5F9FF" : "transparent",
-                        color: minutes === opt.m ? "#090D14" : "#B8C7D9",
+                        transition: "background 200ms cubic-bezier(0.22,1,0.36,1), color 180ms ease, transform 120ms ease",
+                        background: ![15, 25, 45, 60].includes(minutes) ? "#F5F9FF" : "transparent",
+                        color: ![15, 25, 45, 60].includes(minutes) ? "#090D14" : "#8CD2FF",
                       }}
                     >
-                      {opt.l}
+                      {![15, 25, 45, 60].includes(minutes)
+                        ? minutes > 60 && minutes % 60 !== 0
+                          ? `${Math.floor(minutes / 60)}h ${minutes % 60}m`
+                          : minutes % 60 === 0
+                          ? `${minutes / 60}h`
+                          : `${minutes}m`
+                        : "Custom"}
                     </button>
-                  ))}
-                  <button
-                    onMouseEnter={() => soundEngine.playHover()}
-                    onClick={() => {
-                      soundEngine.playClick();
-                      setCustomDraft(String(minutes));
-                      setOpenMenu("custom");
-                    }}
-                    className="px-3.5 py-2 rounded-full text-[13.5px] font-semibold transition-all cursor-pointer"
-                    style={{
-                      background: ![15, 25, 45, 60].includes(minutes) ? "#F5F9FF" : "transparent",
-                      color: ![15, 25, 45, 60].includes(minutes) ? "#090D14" : "#8CD2FF",
-                    }}
-                  >
-                    {![15, 25, 45, 60].includes(minutes) ? `${minutes}m` : "Custom"}
-                  </button>
+                  </div>
+
+                  {/* Sleek Horizontal Slide Bar for Focus Duration */}
+                  <div className="frost-pill rounded-2xl px-4 py-3 flex flex-col gap-2 w-full min-w-[268px]">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-[#8FA2B8] font-medium">Slide duration</span>
+                      <span className="font-mono-tab font-bold text-[#CCEBF9]">
+                        {minutes >= 60
+                          ? minutes % 60 === 0
+                            ? `${minutes / 60}h (${minutes}m)`
+                            : `${Math.floor(minutes / 60)}h ${minutes % 60}m`
+                          : `${minutes} min`}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={1}
+                      max={DIAL_MAX_MINS}
+                      step={1}
+                      value={Math.min(minutes, DIAL_MAX_MINS)}
+                      onPointerDown={() => setIsSlidingTimer(true)}
+                      onPointerUp={() => setIsSlidingTimer(false)}
+                      onMouseUp={() => setIsSlidingTimer(false)}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        if (val !== minutes) soundEngine.playTick();
+                        setMinutes(val);
+                      }}
+                      className="kanso-slider"
+                      style={{
+                        background: `linear-gradient(90deg, #8CD2FF 0%, #8CD2FF ${sliderPct}%, rgba(166,212,255,0.14) ${sliderPct}%, rgba(166,212,255,0.14) 100%)`,
+                      }}
+                      aria-label="Slide to adjust focus duration"
+                    />
+                    <div className="flex justify-between text-[10px] font-mono-tab text-[#66788E]">
+                      <span>1m</span>
+                      <span>45m</span>
+                      <span>90m</span>
+                      <span>2h</span>
+                      <span>3h</span>
+                    </div>
+                  </div>
                 </div>
               )}
 
               {mode === "pomodoro" && (
-                <div className="frost-pill flex items-center gap-1 p-1.5 rounded-full">
+                <div key="preset-pomo" className="frost-pill flex items-center gap-1 p-1.5 rounded-full animate-mode-swap">
                   {pomoPresets.map(([f, b], i) => (
                     <button
                       key={i}
@@ -529,8 +800,9 @@ export const FocusPage: React.FC<FocusPageProps> = ({
                         soundEngine.playClick();
                         setPomoPreset(i as 0 | 1 | 2);
                       }}
-                      className="px-4 py-2 rounded-full text-[13.5px] font-semibold cursor-pointer"
+                      className="px-4 py-2 rounded-full text-[13.5px] font-semibold cursor-pointer active:scale-[0.96]"
                       style={{
+                        transition: "background 200ms cubic-bezier(0.22,1,0.36,1), color 180ms ease, transform 120ms ease",
                         background: pomoPreset === i ? "#F5F9FF" : "transparent",
                         color: pomoPreset === i ? "#090D14" : "#B8C7D9",
                       }}
@@ -556,8 +828,9 @@ export const FocusPage: React.FC<FocusPageProps> = ({
                       soundEngine.playClick();
                       setMode(m.id);
                     }}
-                    className="px-4 py-2 rounded-full text-[13.5px] font-semibold cursor-pointer"
+                    className="px-4 py-2 rounded-full text-[13.5px] font-semibold cursor-pointer active:scale-[0.96]"
                     style={{
+                      transition: "background 200ms cubic-bezier(0.22,1,0.36,1), color 180ms ease, transform 120ms ease",
                       background: mode === m.id ? "#8CD2FF" : "transparent",
                       color: mode === m.id ? "#070A0F" : "#B8C7D9",
                     }}

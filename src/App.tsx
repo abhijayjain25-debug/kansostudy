@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { api, isTauriRuntime } from "./api";
 import { SoundLevels, soundEngine } from "./audio";
 import { CelebrationModal } from "./components/CelebrationModal";
+import kansoLogo from "../src-tauri/icons/128x128@2x.png";
 import { Snowfall } from "./components/Snowfall";
 import { TitleBar } from "./components/TitleBar";
 import { BasecampPage } from "./pages/BasecampPage";
@@ -129,6 +130,7 @@ function MainShell() {
   const [soundOn, setSoundOn] = useState(false);
   const [levels, setLevels] = useState<SoundLevels>({ brown: 0.65, rain: 0.38, drone: 0.22 });
   const [celebration, setCelebration] = useState<CelebrationEvent | null>(null);
+  const [showSplash, setShowSplash] = useState(true);
   const [customBg, setCustomBg] = useState<string | null>(() => {
     try {
       return localStorage.getItem("kanso_custom_bg");
@@ -136,6 +138,11 @@ function MainShell() {
       return null;
     }
   });
+
+  useEffect(() => {
+    const t = window.setTimeout(() => setShowSplash(false), 980);
+    return () => window.clearTimeout(t);
+  }, []);
 
   useEffect(() => {
     soundEngine.updateAmbient(soundOn, levels);
@@ -271,69 +278,94 @@ function MainShell() {
       />
 
       <main className="flex-1 min-h-0 overflow-hidden relative z-10">
-        {tab === "focus" && (
-          <FocusPage
-            snapshot={snapshot}
-            installedApps={installedApps}
-            soundOn={soundOn}
-            levels={levels}
-            customBg={customBg}
-            onChangeCustomBg={handleChangeCustomBg}
-            onToggleSound={() => setSoundOn((v) => !v)}
-            onChangeLevels={setLevels}
-            onSaveBlocklist={handleSaveBlocklist}
-            onSaveSettings={handleSaveSettings}
-            onRefreshApps={() => void refreshApps()}
-            onStart={handleStart}
-            onPause={() => isTauriRuntime() && void api.pauseSession().then(setSnapshot)}
-            onResume={() => isTauriRuntime() && void api.resumeSession().then(setSnapshot)}
-            onTakeBreak={(m) => isTauriRuntime() && void api.takeBreak(m).then(setSnapshot)}
-            onEnd={(f) => isTauriRuntime() && void api.endSession(f).then(setSnapshot)}
-          />
-        )}
-        {tab === "basecamp" && (
-          <BasecampPage
-            snapshot={snapshot}
-            onSelectCompanion={(id) => void handleUpdateProgression({ companionId: id })}
-            onImportSyllabus={handleImportSyllabus}
-            onSetWeeklyGoal={(args) => isTauriRuntime() && void api.setWeeklyGoal(args).then(setSnapshot)}
-            onClaimWeeklyGoal={() => isTauriRuntime() && void api.claimWeeklyGoal().then(setSnapshot)}
-            onRedeemReward={(id) => isTauriRuntime() && void api.redeemReward(id).then(setSnapshot)}
-            onOpenFocus={() => setTab("focus")}
-          />
-        )}
-        {tab === "training" && (
-          <TrainingPage
-            snapshot={snapshot}
-            onLogWorkout={(args) => isTauriRuntime() && void api.logWorkout(args).then(setSnapshot)}
-            onDeleteWorkout={(id) => isTauriRuntime() && void api.deleteWorkout(id).then(setSnapshot)}
-          />
-        )}
-        {tab === "schedules" && (
-          <RhythmPage
-            snapshot={snapshot}
-            onSaveSchedule={handleSaveSchedule}
-            onDeleteSchedule={handleDeleteSchedule}
-          />
-        )}
-        {tab === "stats" && (
-          <LedgerPage
-            snapshot={snapshot}
-            onSaveSubject={handleSaveSubject}
-            onDeleteSubject={handleDeleteSubject}
-          />
-        )}
-        {tab === "profile" && (
-          <ProfilePage
-            snapshot={snapshot}
-            onSaveSettings={handleSaveSettings}
-            onUpdateProgression={handleUpdateProgression}
-            onRefreshApps={() => void refreshApps()}
-          />
-        )}
+        <div key={tab} className="h-full w-full animate-page-in">
+          {tab === "focus" && (
+            <FocusPage
+              snapshot={snapshot}
+              installedApps={installedApps}
+              soundOn={soundOn}
+              levels={levels}
+              customBg={customBg}
+              onChangeCustomBg={handleChangeCustomBg}
+              onToggleSound={() => setSoundOn((v) => !v)}
+              onChangeLevels={setLevels}
+              onSaveBlocklist={handleSaveBlocklist}
+              onSaveSettings={handleSaveSettings}
+              onRefreshApps={() => void refreshApps()}
+              onStart={handleStart}
+              onPause={() => isTauriRuntime() && void api.pauseSession().then(setSnapshot)}
+              onResume={() => isTauriRuntime() && void api.resumeSession().then(setSnapshot)}
+              onTakeBreak={(m) => isTauriRuntime() && void api.takeBreak(m).then(setSnapshot)}
+              onEnd={(f) => isTauriRuntime() && void api.endSession(f).then(setSnapshot)}
+            />
+          )}
+          {tab === "basecamp" && (
+            <BasecampPage
+              snapshot={snapshot}
+              onSelectCompanion={(id) => void handleUpdateProgression({ companionId: id })}
+              onImportSyllabus={handleImportSyllabus}
+              onSetWeeklyGoal={(args) => isTauriRuntime() && void api.setWeeklyGoal(args).then(setSnapshot)}
+              onClaimWeeklyGoal={() => isTauriRuntime() && void api.claimWeeklyGoal().then(setSnapshot)}
+              onRedeemReward={(id) => isTauriRuntime() && void api.redeemReward(id).then(setSnapshot)}
+              onOpenFocus={() => setTab("focus")}
+            />
+          )}
+          {tab === "training" && (
+            <TrainingPage
+              snapshot={snapshot}
+              onLogWorkout={(args) => isTauriRuntime() && void api.logWorkout(args).then(setSnapshot)}
+              onDeleteWorkout={(id) => isTauriRuntime() && void api.deleteWorkout(id).then(setSnapshot)}
+            />
+          )}
+          {tab === "schedules" && (
+            <RhythmPage
+              snapshot={snapshot}
+              onSaveSchedule={handleSaveSchedule}
+              onDeleteSchedule={handleDeleteSchedule}
+            />
+          )}
+          {tab === "stats" && (
+            <LedgerPage
+              snapshot={snapshot}
+              onSaveSubject={handleSaveSubject}
+              onDeleteSubject={handleDeleteSubject}
+            />
+          )}
+          {tab === "profile" && (
+            <ProfilePage
+              snapshot={snapshot}
+              onSaveSettings={handleSaveSettings}
+              onUpdateProgression={handleUpdateProgression}
+              onRefreshApps={() => void refreshApps()}
+            />
+          )}
+        </div>
       </main>
 
       <CelebrationModal event={celebration} onClose={() => setCelebration(null)} />
+
+      {/* Sleek opening arrival animation */}
+      {showSplash && (
+        <div className="splash-overlay fixed inset-0 z-[100] flex flex-col items-center justify-center pointer-events-none winter-canvas">
+          <div className="splash-logo flex flex-col items-center gap-4">
+            <img
+              src={kansoLogo}
+              alt="Kanso"
+              className="w-20 h-20 rounded-2xl"
+              style={{ boxShadow: "0 0 60px rgba(140,210,255,0.42)" }}
+            />
+            <div className="font-display font-bold tracking-[0.26em] text-sm text-[#CCEBF9] uppercase">
+              Kanso
+            </div>
+            <div className="w-36 h-[2px] rounded-full bg-white/10 overflow-hidden mt-1">
+              <div
+                className="splash-line h-full w-full rounded-full"
+                style={{ background: "linear-gradient(90deg, #8CD2FF, #7CE0C3)" }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

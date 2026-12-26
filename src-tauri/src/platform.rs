@@ -125,15 +125,18 @@ mod imp {
     };
     use windows::Win32::UI::Accessibility::{
         CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationValuePattern,
-        TreeScope_Subtree, UIA_ControlTypePropertyId, UIA_EditControlTypeId,
-        UIA_ValuePatternId,
+        TreeScope_Subtree, UIA_AutomationIdPropertyId, UIA_ClassNamePropertyId,
+        UIA_ControlTypePropertyId, UIA_EditControlTypeId, UIA_ValuePatternId,
     };
-    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        keybd_event, GetLastInputInfo, KEYEVENTF_KEYUP, LASTINPUTINFO, VK_CONTROL, VK_LEFT,
+        VK_MENU, VK_W,
+    };
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW,
-        GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetWindowPos,
-        ShowWindow, GWL_EXSTYLE, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_MINIMIZE,
-        WS_EX_TOOLWINDOW,
+        EnumChildWindows, EnumWindows, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW,
+        GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
+        IsWindow, IsWindowVisible, SetForegroundWindow, SetWindowPos, ShowWindow, GWL_EXSTYLE,
+        HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_MINIMIZE, WS_EX_TOOLWINDOW,
     };
 
     unsafe fn window_title(hwnd: HWND) -> String {
@@ -308,14 +311,105 @@ mod imp {
         }
     }
 
-    pub fn position_shield_over(shield_hwnd_raw: isize, target_hwnd_raw: isize) {
-        if shield_hwnd_raw == 0 || target_hwnd_raw == 0 {
+    pub fn is_window_alive_and_visible(hwnd_raw: isize) -> bool {
+        if hwnd_raw == 0 {
+            return false;
+        }
+        unsafe {
+            let hwnd = HWND(hwnd_raw as *mut _);
+            IsWindow(hwnd).as_bool() && IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool()
+        }
+    }
+
+    pub fn get_window_rect_px(hwnd_raw: isize) -> Option<WindowRectPx> {
+        if hwnd_raw == 0 {
+            return None;
+        }
+        unsafe {
+            let hwnd = HWND(hwnd_raw as *mut _);
+            if !IsWindow(hwnd).as_bool() {
+                return None;
+            }
+            Some(window_rect(hwnd))
+        }
+    }
+
+    /// Returns the browser webpage viewport rect (BELOW tabs, address bar, and bookmarks bar)
+    /// so the user can still switch tabs, close tabs, or type a study URL — just like Regain!
+    pub fn get_browser_viewport_rect_px(hwnd_raw: isize) -> Option<WindowRectPx> {
+        let win_rect = get_window_rect_px(hwnd_raw)?;
+        if hwnd_raw == 0 {
+            return Some(win_rect);
+        }
+        struct FindCtx {
+            best: Option<WindowRectPx>,
+            best_area: i64,
+        }
+        unsafe extern "system" fn cb(child: HWND, lparam: LPARAM) -> BOOL {
+            if !IsWindowVisible(child).as_bool() {
+                return true.into();
+            }
+            let mut cls_buf = [0u16; 128];
+            let len = GetClassNameW(child, &mut cls_buf);
+            if len > 0 {
+                let cls = String::from_utf16_lossy(&cls_buf[..len as usize]);
+                if cls == "Chrome_RenderWidgetHostHWND" || cls == "Intermediate D3D Window" {
+                    let mut r = RECT::default();
+                    if GetWindowRect(child, &mut r).is_ok() {
+                        let w = (r.right - r.left).max(0);
+                        let h = (r.bottom - r.top).max(0);
+                        // Ignore full-window overlay surfaces; pick the webpage content child
+                        if cls == "Chrome_RenderWidgetHostHWND" && w >= 300 && h >= 180 {
+                            let area = (w as i64) * (h as i64);
+                            let ctx = &mut *(lparam.0 as *mut FindCtx);
+                            if area > ctx.best_area {
+                                ctx.best_area = area;
+                                ctx.best = Some(WindowRectPx {
+                                    x: r.left,
+                                    y: r.top,
+                                    width: w,
+                                    height: h,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            true.into()
+        }
+        let mut ctx = FindCtx {
+            best: None,
+            best_area: 0,
+        };
+        unsafe {
+            let _ = EnumChildWindows(
+                HWND(hwnd_raw as *mut _),
+                Some(cb),
+                LPARAM(&mut ctx as *mut _ as isize),
+            );
+        }
+        if let Some(vp) = ctx.best {
+            // Sanity check: viewport should start below the browser tab bar
+            if vp.y >= win_rect.y + 40 {
+                return Some(vp);
+            }
+        }
+        // Clean fallback for Firefox/Zen: leave top 108px for tabs + URL bar + bookmarks
+        let top_chrome = 108.min((win_rect.height / 3).max(60));
+        Some(WindowRectPx {
+            x: win_rect.x,
+            y: win_rect.y + top_chrome,
+            width: win_rect.width,
+            height: (win_rect.height - top_chrome).max(200),
+        })
+    }
+
+    pub fn position_shield_rect(shield_hwnd_raw: isize, rect: &WindowRectPx) {
+        if shield_hwnd_raw == 0 {
             return;
         }
         unsafe {
-            let target = HWND(target_hwnd_raw as *mut _);
             let shield = HWND(shield_hwnd_raw as *mut _);
-            let rect = window_rect(target);
             let _ = SetWindowPos(
                 shield,
                 HWND_TOPMOST,
@@ -326,6 +420,43 @@ mod imp {
                 SWP_NOACTIVATE | SWP_SHOWWINDOW,
             );
         }
+    }
+
+    #[allow(dead_code)]
+    pub fn position_shield_over(shield_hwnd_raw: isize, target_hwnd_raw: isize) {
+        if let Some(rect) = get_window_rect_px(target_hwnd_raw) {
+            position_shield_rect(shield_hwnd_raw, &rect);
+        }
+    }
+
+    pub fn send_browser_shortcut(target_hwnd_raw: isize, action: &str) {
+        if target_hwnd_raw == 0 {
+            return;
+        }
+        let action = action.to_string();
+        std::thread::spawn(move || unsafe {
+            let hwnd = HWND(target_hwnd_raw as *mut _);
+            if !IsWindow(hwnd).as_bool() {
+                return;
+            }
+            let _ = SetForegroundWindow(hwnd);
+            std::thread::sleep(std::time::Duration::from_millis(55));
+            match action.as_str() {
+                "close_tab" => {
+                    keybd_event(VK_CONTROL.0 as u8, 0, Default::default(), 0);
+                    keybd_event(VK_W.0 as u8, 0, Default::default(), 0);
+                    keybd_event(VK_W.0 as u8, 0, KEYEVENTF_KEYUP, 0);
+                    keybd_event(VK_CONTROL.0 as u8, 0, KEYEVENTF_KEYUP, 0);
+                }
+                "go_back" => {
+                    keybd_event(VK_MENU.0 as u8, 0, Default::default(), 0);
+                    keybd_event(VK_LEFT.0 as u8, 0, Default::default(), 0);
+                    keybd_event(VK_LEFT.0 as u8, 0, KEYEVENTF_KEYUP, 0);
+                    keybd_event(VK_MENU.0 as u8, 0, KEYEVENTF_KEYUP, 0);
+                }
+                _ => {}
+            }
+        });
     }
 
     pub fn pause_media_if_playing() {
@@ -357,6 +488,7 @@ mod imp {
         uia: Option<IUIAutomation>,
         last_key: (isize, String),
         last_pair: Option<(String, String)>, // (domain, full_url)
+        last_read_at: std::time::Instant,
     }
 
     impl BrowserUrlReader {
@@ -369,6 +501,7 @@ mod imp {
                     uia,
                     last_key: (0, String::new()),
                     last_pair: None,
+                    last_read_at: std::time::Instant::now() - std::time::Duration::from_secs(5),
                 }
             }
         }
@@ -383,26 +516,73 @@ mod imp {
                 return None;
             }
             let key = (hwnd_raw, title.to_string());
-            if key == self.last_key && self.last_pair.is_some() {
+            // Short 450ms TTL so SPA navigations (YouTube Shorts/Home/Videos) NEVER stick on stale URLs
+            if key == self.last_key
+                && self.last_pair.is_some()
+                && self.last_read_at.elapsed() < std::time::Duration::from_millis(450)
+            {
                 return self.last_pair.clone();
             }
-            let pair = self.query_uia_url(hwnd_raw);
+            let pair = self.query_uia_url(hwnd_raw, exe_name);
             self.last_key = key;
-            self.last_pair = pair.clone();
+            self.last_read_at = std::time::Instant::now();
+            if pair.is_some() {
+                self.last_pair = pair.clone();
+            } else {
+                self.last_pair = None;
+            }
             pair
         }
 
-        fn query_uia_url(&self, hwnd_raw: isize) -> Option<(String, String)> {
+        unsafe fn extract_url_from_element(el: &IUIAutomationElement) -> Option<(String, String)> {
+            let pat_unk = el.GetCurrentPattern(UIA_ValuePatternId).ok()?;
+            let vp = windows::core::Interface::cast::<IUIAutomationValuePattern>(&pat_unk).ok()?;
+            let raw_url = vp.CurrentValue().ok()?;
+            let text = raw_url.to_string().trim().to_string();
+            let d = normalize_domain(&text)?;
+            let full = if text.starts_with("http://") || text.starts_with("https://") {
+                text
+            } else {
+                format!("https://{text}")
+            };
+            Some((d, full))
+        }
+
+        fn query_uia_url(&self, hwnd_raw: isize, exe_name: &str) -> Option<(String, String)> {
             let uia = self.uia.as_ref()?;
             unsafe {
                 let hwnd = HWND(hwnd_raw as *mut _);
                 let root: IUIAutomationElement = uia.ElementFromHandle(hwnd).ok()?;
+
+                // 1. Fast exact hit for Firefox/Zen address bar
+                if exe_name == "firefox.exe" || exe_name == "zen.exe" {
+                    let auto_id = VARIANT::from("urlbar-input");
+                    if let Ok(cond) = uia.CreatePropertyCondition(UIA_AutomationIdPropertyId, &auto_id) {
+                        if let Ok(el) = root.FindFirst(TreeScope_Subtree, &cond) {
+                            if let Some(pair) = Self::extract_url_from_element(&el) {
+                                return Some(pair);
+                            }
+                        }
+                    }
+                } else {
+                    // 2. Fast exact hit for Chromium omnibox (Chrome, Edge, Brave, Opera, Vivaldi)
+                    let cls = VARIANT::from("OmniboxViewViews");
+                    if let Ok(cond) = uia.CreatePropertyCondition(UIA_ClassNamePropertyId, &cls) {
+                        if let Ok(el) = root.FindFirst(TreeScope_Subtree, &cond) {
+                            if let Some(pair) = Self::extract_url_from_element(&el) {
+                                return Some(pair);
+                            }
+                        }
+                    }
+                }
+
+                // 3. Fallback scan across Edit controls (up to 80, not truncated at 24)
                 let val = VARIANT::from(UIA_EditControlTypeId.0);
                 let cond = uia
                     .CreatePropertyCondition(UIA_ControlTypePropertyId, &val)
                     .ok()?;
                 let edits = root.FindAll(TreeScope_Subtree, &cond).ok()?;
-                let count = edits.Length().unwrap_or(0).min(24);
+                let count = edits.Length().unwrap_or(0).min(80);
                 for i in 0..count {
                     let Ok(el) = edits.GetElement(i) else {
                         continue;
@@ -411,29 +591,22 @@ mod imp {
                         .CurrentName()
                         .map(|b: BSTR| b.to_string().to_lowercase())
                         .unwrap_or_default();
-                    let is_bar = name.contains("address")
+                    let cls = el
+                        .CurrentClassName()
+                        .map(|b: BSTR| b.to_string().to_lowercase())
+                        .unwrap_or_default();
+                    let is_bar = cls.contains("omnibox")
+                        || cls.contains("urlbar")
+                        || name.contains("address")
                         || name.contains("search with")
                         || name.contains("url")
-                        || name.contains("search or enter");
+                        || name.contains("search or enter")
+                        || name.contains("location");
                     if !is_bar {
                         continue;
                     }
-                    if let Ok(pat_unk) = el.GetCurrentPattern(UIA_ValuePatternId) {
-                        if let Ok(vp) =
-                            windows::core::Interface::cast::<IUIAutomationValuePattern>(&pat_unk)
-                        {
-                            if let Ok(raw_url) = vp.CurrentValue() {
-                                let text = raw_url.to_string().trim().to_string();
-                                if let Some(d) = normalize_domain(&text) {
-                                    let full = if text.starts_with("http") {
-                                        text
-                                    } else {
-                                        format!("https://{text}")
-                                    };
-                                    return Some((d, full));
-                                }
-                            }
-                        }
+                    if let Some(pair) = Self::extract_url_from_element(&el) {
+                        return Some(pair);
                     }
                 }
             }
@@ -444,8 +617,9 @@ mod imp {
 
 #[cfg(windows)]
 pub use imp::{
-    get_foreground_info, get_idle_seconds, list_running_apps, minimize_window,
-    pause_media_if_playing, position_shield_over, BrowserUrlReader,
+    get_browser_viewport_rect_px, get_foreground_info, get_idle_seconds, get_window_rect_px,
+    is_window_alive_and_visible, list_running_apps, minimize_window, pause_media_if_playing,
+    position_shield_rect, send_browser_shortcut, BrowserUrlReader,
 };
 
 #[cfg(not(windows))]
@@ -455,6 +629,22 @@ pub fn get_foreground_info() -> Option<ForegroundInfo> {
 #[cfg(not(windows))]
 pub fn get_idle_seconds() -> u64 {
     0
+}
+#[cfg(not(windows))]
+pub fn get_window_rect_px(_hwnd_raw: isize) -> Option<WindowRectPx> {
+    None
+}
+#[cfg(not(windows))]
+pub fn get_browser_viewport_rect_px(_hwnd_raw: isize) -> Option<WindowRectPx> {
+    None
+}
+#[cfg(not(windows))]
+pub fn position_shield_rect(_shield_hwnd_raw: isize, _rect: &WindowRectPx) {}
+#[cfg(not(windows))]
+pub fn send_browser_shortcut(_target_hwnd_raw: isize, _action: &str) {}
+#[cfg(not(windows))]
+pub fn is_window_alive_and_visible(_hwnd_raw: isize) -> bool {
+    false
 }
 #[cfg(not(windows))]
 pub fn list_running_apps(_self_pid: u32) -> Vec<RunningAppInfo> {

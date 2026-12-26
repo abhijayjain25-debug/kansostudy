@@ -1,13 +1,18 @@
 use crate::models::StudyChannel;
 use regex::Regex;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 fn oembed_cache() -> &'static Mutex<HashMap<String, Option<(String, String)>>> {
     static CACHE: OnceLock<Mutex<HashMap<String, Option<(String, String)>>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn oembed_in_flight() -> &'static Mutex<HashSet<String>> {
+    static SET: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    SET.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
 fn urlencode(s: &str) -> String {
@@ -278,6 +283,33 @@ pub fn search_youtube_channels(query: &str) -> Vec<StudyChannel> {
         }
     }
     vec![]
+}
+
+/// Non-blocking cache lookup: returns immediately if cached, otherwise spawns a background fetch
+/// so the Windows blocking loop NEVER stalls on network latency.
+pub fn lookup_video_channel_async(video_url: &str) -> Option<(String, String)> {
+    let clean = video_url.split('&').next().unwrap_or(video_url).trim();
+    if !clean.contains("youtube.com/watch")
+        && !clean.contains("youtu.be/")
+        && !clean.contains("youtube.com/live/")
+    {
+        return None;
+    }
+    if let Some(cached) = oembed_cache().lock().unwrap().get(clean).cloned() {
+        return cached;
+    }
+    let key = clean.to_string();
+    {
+        let mut inflight = oembed_in_flight().lock().unwrap();
+        if !inflight.insert(key.clone()) {
+            return None;
+        }
+    }
+    std::thread::spawn(move || {
+        let _ = lookup_video_channel(&key);
+        oembed_in_flight().lock().unwrap().remove(&key);
+    });
+    None
 }
 
 /// Resolves `(author_name, author_url)` for a YouTube video URL via keyless oEmbed, cached in memory.

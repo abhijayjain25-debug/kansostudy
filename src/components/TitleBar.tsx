@@ -59,7 +59,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
       ];
 
   return (
-    <header className="drag-region h-[72px] px-6 flex items-center justify-between shrink-0 relative z-30">
+    <header className="drag-region h-[72px] px-6 flex items-center justify-between shrink-0 relative z-30 animate-chrome-down">
       {/* Left: Avatar / Back + brand */}
       <div className="no-drag min-w-[160px] flex items-center gap-3">
         {activeTab === "profile" ? (
@@ -98,7 +98,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
         )}
       </div>
 
-      {/* Center: Bigger floating pill navigation */}
+      {/* Center: Bigger floating pill navigation with clean active highlight */}
       {activeTab !== "profile" && (
         <nav className="no-drag frost-pill flex items-center gap-1 p-1.5 rounded-full">
           {tabs.map((t) => {
@@ -112,14 +112,15 @@ export const TitleBar: React.FC<TitleBarProps> = ({
                   soundEngine.playClick();
                   onSelectTab(t.id);
                 }}
-                className="flex items-center gap-2 px-4 py-2 rounded-full text-[13.5px] font-semibold transition-all cursor-pointer"
+                className="flex items-center gap-2 px-4 py-2 rounded-full text-[13.5px] font-semibold cursor-pointer active:scale-[0.97]"
                 style={{
-                  background: active ? "rgba(140, 210, 255, 0.16)" : "transparent",
+                  transition: "background 220ms cubic-bezier(0.22,1,0.36,1), color 180ms ease, box-shadow 220ms ease, transform 140ms ease",
+                  background: active ? "rgba(140, 210, 255, 0.18)" : "transparent",
                   color: active ? "#F5F9FF" : "#7D91A8",
-                  boxShadow: active ? "inset 0 0 0 1px rgba(140,210,255,0.28)" : "none",
+                  boxShadow: active ? "inset 0 0 0 1px rgba(140,210,255,0.34), 0 4px 16px rgba(140,210,255,0.12)" : "none",
                 }}
               >
-                <Icon size={14} />
+                <Icon size={14} className={active ? "text-[#8CD2FF]" : ""} />
                 {t.label}
               </button>
             );

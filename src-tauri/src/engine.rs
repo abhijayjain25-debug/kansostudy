@@ -3,8 +3,9 @@ use crate::models::{
     ActiveSession, CelebrationEvent, CompletedSession, FocusMode, SessionPhase, ShieldPayload,
 };
 use crate::platform::{
-    friendly_app_name, get_foreground_info, get_idle_seconds, is_any_browser, is_readable_browser,
-    pause_media_if_playing, position_shield_over, BrowserUrlReader,
+    friendly_app_name, get_browser_viewport_rect_px, get_foreground_info, get_idle_seconds,
+    get_window_rect_px, is_any_browser, is_readable_browser, is_window_alive_and_visible,
+    pause_media_if_playing, position_shield_rect, BrowserUrlReader, WindowRectPx,
 };
 use crate::state::{
     active_boost_mult, award_quest_progress, award_weekly_progress, check_achievements,
@@ -12,18 +13,30 @@ use crate::state::{
     effective_blocked_lists, ensure_daily_quests, ensure_day, is_adult_domain, level_from_xp,
     normalize_exe, now_ms, save_persisted, today_key, AppState,
 };
-use crate::youtube::{channel_matches_allowed, lookup_video_channel};
+use crate::youtube::{channel_matches_allowed, lookup_video_channel_async};
 use chrono::{Local, Timelike};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
-fn show_or_update_shield(app: &AppHandle, payload: &ShieldPayload) {
+fn shield_rect_for(payload: &ShieldPayload) -> Option<WindowRectPx> {
+    if payload.target_kind == "domain" || payload.target_kind == "youtube" {
+        get_browser_viewport_rect_px(payload.target_hwnd)
+    } else {
+        get_window_rect_px(payload.target_hwnd)
+    }
+}
+
+fn show_or_update_shield(app: &AppHandle, payload: &ShieldPayload, rect: Option<&WindowRectPx>) {
     if let Some(win) = app.get_webview_window("shield") {
-        if let Ok(hwnd) = win.hwnd() {
-            position_shield_over(hwnd.0 as isize, payload.target_hwnd);
+        if let Some(r) = rect {
+            if let Ok(hwnd) = win.hwnd() {
+                position_shield_rect(hwnd.0 as isize, r);
+            }
         }
-        let _ = win.show();
+        if !win.is_visible().unwrap_or(false) {
+            let _ = win.show();
+        }
     }
     let _ = app.emit("kanso://shield", payload);
 }
@@ -192,14 +205,30 @@ pub fn spawn_monitor(app: AppHandle, state: AppState) {
     std::thread::spawn(move || {
         let mut reader = BrowserUrlReader::new();
         let mut last_tick = Instant::now();
+        let mut usage_accum: f64 = 0.0;
         let mut last_switch_key = String::new();
         let mut last_emit = Instant::now() - Duration::from_secs(5);
         let mut shield_was_visible = false;
+        let mut shield_target_hwnd: isize = 0;
+        let mut shield_target_is_browser = false;
+        let mut last_shield_rect: Option<(i32, i32, i32, i32)> = None;
+        let mut last_shield_key = String::new();
 
         loop {
-            std::thread::sleep(Duration::from_millis(450));
+            std::thread::sleep(Duration::from_millis(250));
             let dt = last_tick.elapsed().as_secs_f64().clamp(0.0, 5.0);
             last_tick = Instant::now();
+
+            let shield_hwnd = app
+                .get_webview_window("shield")
+                .and_then(|w| w.hwnd().ok())
+                .map(|h| h.0 as isize)
+                .unwrap_or(0);
+            let main_hwnd = app
+                .get_webview_window("main")
+                .and_then(|w| w.hwnd().ok())
+                .map(|h| h.0 as isize)
+                .unwrap_or(0);
 
             let fg = get_foreground_info();
             let idle_secs = get_idle_seconds();
@@ -219,9 +248,52 @@ pub fn spawn_monitor(app: AppHandle, state: AppState) {
                 None => (String::new(), String::new(), 0, 0),
             };
 
+            let is_shield_fg = (shield_hwnd != 0 && hwnd == shield_hwnd)
+                || (pid == self_pid && title == "Kanso Shield");
+            let is_main_fg = main_hwnd != 0 && hwnd == main_hwnd;
+
+            // CRITICAL anti-flicker fix: when the user hovers/clicks on Kanso Shield itself,
+            // do NOT hide it and re-show it in an infinite flicker loop! Keep it locked
+            // over the blocked window until the user clicks "Return to focus", switches to
+            // a different allowed app, takes a pass, or the session stops.
+            if is_shield_fg && shield_was_visible {
+                let keep_shield = {
+                    let rt = state.0.lock().unwrap();
+                    match &rt.data.active_session {
+                        Some(s) => {
+                            let pass_active = s.pass_until_ms.map(|u| now < u).unwrap_or(false);
+                            s.phase == SessionPhase::Running
+                                && !pass_active
+                                && is_window_alive_and_visible(shield_target_hwnd)
+                        }
+                        None => false,
+                    }
+                };
+                if keep_shield {
+                    let rect_opt = if shield_target_is_browser {
+                        get_browser_viewport_rect_px(shield_target_hwnd)
+                    } else {
+                        get_window_rect_px(shield_target_hwnd)
+                    };
+                    if let Some(r) = rect_opt {
+                        let tuple = (r.x, r.y, r.width, r.height);
+                        if last_shield_rect != Some(tuple) && shield_hwnd != 0 {
+                            position_shield_rect(shield_hwnd, &r);
+                            last_shield_rect = Some(tuple);
+                        }
+                    }
+                    if last_emit.elapsed() >= Duration::from_secs(1) {
+                        last_emit = Instant::now();
+                        let snap = state.snapshot();
+                        let _ = app.emit("kanso://snapshot", &snap);
+                    }
+                    continue;
+                }
+            }
+
             let readable_browser = is_readable_browser(&exe_name);
             let any_browser = is_any_browser(&exe_name);
-            let is_self = pid == self_pid || exe_name == "kanso.exe";
+            let is_self = pid == self_pid || exe_name == "kanso.exe" || is_main_fg || is_shield_fg;
 
             let url_pair = if any_browser && readable_browser && !is_self {
                 reader.read_url(hwnd, &exe_name, &title)
@@ -238,7 +310,8 @@ pub fn spawn_monitor(app: AppHandle, state: AppState) {
             let yt_channel_pair = if yt_study_active {
                 if let (Some(dom), Some(u)) = (&browser_domain, &browser_url) {
                     if is_youtube_host(dom) && is_youtube_video(u) {
-                        lookup_video_channel(u)
+                        // Non-blocking lookup so engine never freezes waiting on HTTP oEmbed
+                        lookup_video_channel_async(u)
                     } else {
                         None
                     }
@@ -321,9 +394,11 @@ pub fn spawn_monitor(app: AppHandle, state: AppState) {
                     }
                 }
 
-                if !is_idle && !is_self && !exe_name.is_empty() && dt >= 0.3 {
-                    let secs = dt.round() as u64;
+                if !is_idle && !is_self && !exe_name.is_empty() && dt > 0.0 {
+                    usage_accum += dt;
+                    let secs = usage_accum.floor() as u64;
                     if secs > 0 {
+                        usage_accum -= secs as f64;
                         let day = ensure_day(&mut rt.data, &tkey);
                         *day.app_secs.entry(exe_name.clone()).or_insert(0) += secs;
                         if let Some(dom) = &browser_domain {
@@ -637,14 +712,29 @@ pub fn spawn_monitor(app: AppHandle, state: AppState) {
                 pause_media_if_playing();
             }
             if let Some(p) = shield_to_show {
-                show_or_update_shield(&app, &p);
+                let is_browser = p.target_kind == "domain" || p.target_kind == "youtube";
+                let rect_opt = shield_rect_for(&p);
+                let rect_tuple = rect_opt.as_ref().map(|r| (r.x, r.y, r.width, r.height));
+                let skey = format!("{}:{}:{}", p.target_hwnd, p.target_kind, p.target_name);
+                let needs_pos = skey != last_shield_key
+                    || (rect_tuple.is_some() && rect_tuple != last_shield_rect);
+                shield_target_hwnd = p.target_hwnd;
+                shield_target_is_browser = is_browser;
+                last_shield_key = skey;
+                last_shield_rect = rect_tuple;
+                shield_was_visible = true;
+                show_or_update_shield(&app, &p, if needs_pos { rect_opt.as_ref() } else { None });
             } else if should_hide_shield {
+                shield_target_hwnd = 0;
+                shield_target_is_browser = false;
+                last_shield_rect = None;
+                last_shield_key.clear();
                 hide_shield(&app);
             }
             if let Some(c) = celebration_to_emit {
                 let _ = app.emit("kanso://celebrate", &c);
             }
-            if should_emit || last_emit.elapsed() >= Duration::from_secs(2) {
+            if should_emit || last_emit.elapsed() >= Duration::from_secs(1) {
                 last_emit = Instant::now();
                 let snap = state.snapshot();
                 let _ = app.emit("kanso://snapshot", &snap);
